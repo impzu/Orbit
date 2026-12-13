@@ -1,0 +1,137 @@
+(function () {
+  var fs = require('fs'), path = require('path'), os = require('os');
+  var CONFIG = path.join(os.homedir(), '.color_roundtrip_premiere.json');
+  var cfg = { buffer: '1.0', exchange: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS' };
+  try { var saved = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); for (var k in saved) cfg[k] = saved[k]; } catch (e) {}
+  var $ = function (id) { return document.getElementById(id); };
+  Object.keys(cfg).forEach(function (k) { $(k).value = cfg[k]; });
+  function log(s, kind) {
+    var line = document.createElement('div');
+    line.textContent = s;
+    if (kind) line.className = kind;
+    $('log').appendChild(line);
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+  function strip() {
+    var b = parseFloat($('buffer').value);
+    $('stripNote').textContent = b >= 0 ? 'Each nest keeps ' + b + 's before and after the clip. Missing footage is filled with reversed frames.' : 'Enter a number of seconds.';
+  }
+  function save() {
+    Object.keys(cfg).forEach(function (k) { cfg[k] = $(k).value.trim(); });
+    if (isNaN(parseFloat(cfg.buffer))) throw new Error('Buffer must be a number.');
+    fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
+  }
+
+  // Call a function in host.jsx. Arguments and results travel as JSON.
+  function host(fn, arg) {
+    return new Promise(function (resolve, reject) {
+      var call = fn + '(' + JSON.stringify(encodeURIComponent(JSON.stringify(arg || {}))) + ')';
+      window.__adobe_cep__.evalScript(call, function (res) {
+        var data;
+        try { data = JSON.parse(decodeURIComponent(res)); } catch (e) { return reject(new Error('Premiere script error in ' + fn + ': ' + res)); }
+        if (data.error) reject(new Error(data.error)); else resolve(data);
+      });
+    });
+  }
+
+  async function exportXml() {
+    if (!cfg.exchange) throw new Error('Set the exchange folder in Settings.');
+    fs.mkdirSync(cfg.exchange, { recursive: true });
+    var raw = path.join(cfg.exchange, '_premiere_raw.xml');
+    var res = await host('crtExport', { xml: raw });
+    var seen = {}, total = {};
+    res.clips.forEach(function (c) { var s = path.parse(c.path).name; total[s] = (total[s] || 0) + 1; });
+    var stamp = Date.now().toString(36);
+    res.clips.forEach(function (c, i) {
+      var s = path.parse(c.path).name;
+      seen[s] = (seen[s] || 0) + 1;
+      c.label = total[s] > 1 ? s + '_' + String(seen[s]).padStart(2, '0') : s;
+      // Keep the id (and so the version history) when the same source range is exported again.
+      c.id = c.path + '|' + c.srcIn.toFixed(3) + '|' + c.srcOut.toFixed(3) + '|' + c.speed;
+      if (res.clips.slice(0, i).some(function (p) { return p.id === c.id; })) c.id += '|' + stamp + i;
+    });
+    var keep = res.clips.map(function (c) { return { track: c.track, startFrame: Math.round(c.start * res.fps) }; });
+    var xml = window.cleanXml(fs.readFileSync(raw, 'utf8'), keep, DOMParser, XMLSerializer);
+    var out = path.join(cfg.exchange, res.timeline.replace(/[<>:"\/\\|?*]/g, '_') + '_for_resolve.xml');
+    var doc = new DOMParser().parseFromString(xml, 'text/xml'), video = doc.getElementsByTagName('video');
+    var sequenceVideo = Array.prototype.filter.call(video, function (v) { return v.parentNode.nodeName === 'media' && v.parentNode.parentNode.nodeName === 'sequence'; })[0];
+    var kept = sequenceVideo ? sequenceVideo.getElementsByTagName('clipitem').length : 0;
+    if (kept !== res.clips.length) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + res.clips.length + '. Nothing was exported.');
+    fs.writeFileSync(out, xml);
+    fs.writeFileSync(path.join(cfg.exchange, 'roundtrip.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips }, null, 2));
+    res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
+    log('Exported ' + res.clips.length + ' clips.\nImport this into Resolve: ' + out, 'ok');
+  }
+
+  async function importColor(mode) {
+    var graded = cfg.graded || path.join(cfg.exchange, 'GRADED');
+    var manifest = JSON.parse(fs.readFileSync(path.join(cfg.exchange, 'roundtrip.json'), 'utf8'));
+    var list = await host('crtPrepare', { mode: mode });
+    var jobs = [], used = {}, half = 0.5 / manifest.fps;
+    list.clips.forEach(function (c) {
+      var cands = manifest.clips.filter(function (m) {
+        return m.path === c.path && Math.abs(m.srcIn - c.srcIn) <= half && Math.abs(m.srcOut - c.srcOut) <= half;
+      });
+      cands.sort(function (a, b) { return (!!used[a.id] - !!used[b.id]) || Math.abs(a.start - c.start) - Math.abs(b.start - c.start); });
+      if (!cands.length) return log('Skipped (not in last export, or retrimmed since): ' + c.name, 'warn');
+      used[cands[0].id] = true;
+      var data = window.Handles.latestGraded(graded, cands[0].id);
+      if (!data) return log('Skipped (no graded file yet): ' + cands[0].label, 'warn');
+      log('Preparing ' + data.file);
+      var built = window.Handles.buildPieces(cfg, graded, data, parseFloat(cfg.buffer));
+      jobs.push({ track: c.track, start: c.start, label: cands[0].label, color: built.color, colorAt: built.colorAt, pieces: built.pieces, body: built.body });
+    });
+    var done = 0;
+    for (var i = 0; i < jobs.length; i++) {
+      var r = await host('crtNest', { job: jobs[i], buffer: parseFloat(cfg.buffer), bin: cfg.bin, seqId: list.seqId });
+      r.warnings.forEach(function (w) { log(jobs[i].label + ': ' + w, 'warn'); });
+      done++;
+      $('progress').value = done / jobs.length;
+      log('Nested ' + done + '/' + jobs.length);
+    }
+    await host('crtShow', { seqId: list.seqId });
+    log('Finished: ' + done + ' of ' + list.clips.length + ' clips.', 'ok');
+  }
+
+  function run(task) {
+    var buttons = document.querySelectorAll('button.run');
+    buttons.forEach(function (b) { b.disabled = true; });
+    $('log').textContent = '';
+    $('progress').value = 0;
+    Promise.resolve().then(save).then(task).catch(function (e) { log('STOPPED: ' + e.message, 'bad'); })
+      .then(function () { buttons.forEach(function (b) { b.disabled = false; }); });
+  }
+  $('export').onclick = function () { run(exportXml); };
+  $('importTimeline').onclick = function () { run(function () { return importColor('timeline'); }); };
+  $('importSelected').onclick = function () { run(function () { return importColor('selected'); }); };
+  $('save').onclick = function () { run(function () { log('Settings saved.', 'ok'); }); };
+  $('openFolder').onclick = function () {
+    run(function () {
+      if (!cfg.exchange || !fs.existsSync(cfg.exchange)) throw new Error('Set an exchange folder that exists in Settings.');
+      var opener = process.platform === 'win32' ? 'explorer' : 'open';
+      require('child_process').spawn(opener, [path.normalize(cfg.exchange)], { detached: true });
+    });
+  };
+  $('testFfmpeg').onclick = function () {
+    run(function () {
+      var r = require('child_process').spawnSync(cfg.ffmpeg, ['-version'], { encoding: 'utf8' });
+      if (r.status !== 0) throw new Error('ffmpeg not found at "' + cfg.ffmpeg + '". Enter the full path to ffmpeg.');
+      log(r.stdout.split('\n')[0], 'ok');
+    });
+  };
+  document.querySelectorAll('.browse').forEach(function (b) {
+    b.onclick = function () {
+      var id = b.getAttribute('data-for');
+      var r = window.cep.fs.showOpenDialogEx(false, true, 'Choose a folder', $(id).value);
+      if (r && r.data && r.data.length) $(id).value = r.data[0];
+    };
+  });
+  $('buffer').oninput = strip;
+  strip();
+  document.querySelectorAll('.tab').forEach(function (t) {
+    t.onclick = function () {
+      document.querySelectorAll('.tab,section').forEach(function (e) { e.classList.remove('on'); });
+      t.classList.add('on'); $(t.getAttribute('data-t')).classList.add('on');
+    };
+  });
+})();

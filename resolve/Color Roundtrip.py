@@ -1,0 +1,457 @@
+"""Color Roundtrip - DaVinci Resolve Studio panel (Relayer + per-clip export).
+Run from Workspace > Scripts > Utility > Color Roundtrip.
+"""
+import datetime, json, os, re, time
+
+CONFIG = os.path.join(os.path.expanduser("~"), ".color_roundtrip_resolve.json")
+MARK = "crt:"  # prefix of the marker data that identifies a relayered clip
+DEFAULTS = {"buffer": "1.0", "exchange": "", "export": "",
+            "template": "COLOR_{name}_v{version}", "preset": "Original"}
+PRESETS = ["Original", "QuickTime/H.264", "ProRes 422 HQ"]
+
+
+def load_config():
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            return dict(DEFAULTS, **json.load(f))
+    except (OSError, ValueError):
+        return dict(DEFAULTS)
+
+
+def save_config(cfg):
+    with open(CONFIG, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+
+
+def read_manifest(cfg):
+    path = os.path.join(cfg["exchange"], "roundtrip.json")
+    if not os.path.isfile(path):
+        raise RuntimeError("No roundtrip.json in the exchange folder. Run Export in Premiere first.")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def timeline_fps(tl):
+    raw = float(str(tl.GetSetting("timelineFrameRate")).split()[0])
+    for exact in (24000 / 1001, 30000 / 1001, 60000 / 1001, 120000 / 1001):
+        if abs(raw - exact) < 0.01:
+            return exact
+    return raw
+
+
+def items(tl, kind):
+    for i in range(1, tl.GetTrackCount(kind) + 1):
+        for it in tl.GetItemListInTrack(kind, i) or []:
+            yield i, it
+
+
+def media_path(item):
+    mpi = item.GetMediaPoolItem()
+    return mpi.GetClipProperty("File Path") if mpi else ""
+
+
+def base(path):
+    return re.split(r"[\\/]", path or "")[-1].lower()
+
+
+def clip_id(item):
+    for m in (item.GetMarkers() or {}).values():
+        data = m.get("customData", "")
+        if data.startswith(MARK):
+            return json.loads(data[len(MARK):])
+    return None
+
+
+def match_clip(manifest, item, start_frame, track, fps, used):
+    name = base(media_path(item))
+    t = (item.GetStart() - start_frame) / fps
+    best = None
+    for c in manifest["clips"]:
+        if c["id"] in used or base(c["path"]) != name or abs(c["start"] - t) > 1.5 / fps:
+            continue
+        if best is None or abs(c["track"] - track) < abs(best["track"] - track):
+            best = c
+    return best
+
+
+def plan_tracks(spans):
+    """spans: [(key, start, end)] with end exclusive. Returns {key: lane}, no overlaps in a lane."""
+    ends, lanes = [], {}
+    for key, s, e in sorted(spans, key=lambda x: (x[1], x[2])):
+        for i, last in enumerate(ends):
+            if s >= last:
+                lanes[key], ends[i] = i, e
+                break
+        else:
+            lanes[key] = len(ends)
+            ends.append(e)
+    return lanes
+
+
+def extend(item, side, frames):
+    """Extend one edge by up to `frames` using only real media. Returns frames gained."""
+    get = item.GetLeftOffset if side == "left" else item.GetRightOffset
+    setter = item.SetLeftOffset if side == "left" else item.SetRightOffset
+    current = int(get())
+    want = min(int(frames), max(current, 0))
+    if want <= 0:
+        return 0
+    before = item.GetDuration()
+    ok = setter(float(current - want), False, False)
+    gained = int(round(item.GetDuration() - before))
+    if not ok or gained != want:
+        setter(float(current), False, False)
+        raise RuntimeError("Resolve did not trim '%s' as expected (wanted +%d, got %+d). "
+                           "Delete the _relayered timeline and report this." % (item.GetName(), want, gained))
+    return gained
+
+
+def relayer(resolve, cfg, log):
+    project = resolve.GetProjectManager().GetCurrentProject()
+    source = project.GetCurrentTimeline()
+    if not source:
+        raise RuntimeError("Open the imported timeline first.")
+    for method in ("SetPosition", "SetLeftOffset", "SetRightOffset"):
+        probe = next((it for _, it in items(source, "video")), None)
+        if probe is None or not callable(getattr(probe, method, None)):
+            raise RuntimeError("Relayer needs clips on the timeline and DaVinci Resolve Studio 21.1.2 or newer.")
+    if any(clip_id(it) for _, it in items(source, "video")):
+        raise RuntimeError("This timeline is already relayered.")
+
+    manifest = read_manifest(cfg)
+    fps = timeline_fps(source)
+    h = int(round(float(cfg["buffer"]) * fps))
+    tl = source.DuplicateTimeline("%s_relayered_%s" % (source.GetName(), datetime.datetime.now().strftime("%H%M%S")))
+    if not tl or not project.SetCurrentTimeline(tl):
+        raise RuntimeError("Could not duplicate the timeline.")
+    origin = tl.GetStartFrame()
+
+    videos = list(items(tl, "video"))
+    audios = list(items(tl, "audio"))
+    matched, used, unmatched = [], set(), []
+    for track, it in videos:
+        c = match_clip(manifest, it, origin, track, fps, used)
+        if c:
+            used.add(c["id"])
+            matched.append((it, c))
+        else:
+            unmatched.append(it.GetName())
+    if not matched:
+        raise RuntimeError("No clips matched roundtrip.json. Is this the XML from the latest Premiere export?")
+
+    partners = {}
+    for it, c in matched:
+        partners[c["id"]] = [a for _, a in audios
+                             if base(media_path(a)) == base(media_path(it)) and a.GetStart() == it.GetStart()]
+
+    def move(item, kind, lane_track):
+        new_start = item.GetStart() + h  # shift everything right so the first clip has room
+        if not item.SetPosition({"trackIndex": lane_track, "startFrame": float(new_start)}, False):
+            raise RuntimeError("Resolve could not move '%s'. Delete the _relayered timeline and retry." % item.GetName())
+
+    def new_tracks(kind, n, sample=None):
+        first = tl.GetTrackCount(kind) + 1
+        for _ in range(n):
+            ok = tl.AddTrack(kind, sample) if sample else tl.AddTrack(kind)
+            if not ok:
+                raise RuntimeError("Could not add a %s track." % kind)
+        return first
+
+    # Video: every clip (matched or not) goes to fresh lanes, spaced for its handles.
+    lanes = plan_tracks([(n, it.GetStart() - h, it.GetEnd() + h) for n, (_, it) in enumerate(videos)])
+    first_v = new_tracks("video", max(lanes.values()) + 1)
+    for n, (_, it) in enumerate(videos):
+        move(it, "video", first_v + lanes[n])
+
+    # Audio is laid out per track type so mono stays on mono tracks and stereo on stereo.
+    groups = {}
+    for track, a in audios:
+        groups.setdefault(tl.GetTrackSubType("audio", track) or "stereo", []).append(a)
+    for subtype, group in groups.items():
+        lanes = plan_tracks([(n, a.GetStart() - h, a.GetEnd() + h) for n, a in enumerate(group)])
+        first_a = new_tracks("audio", max(lanes.values()) + 1, subtype)
+        for n, a in enumerate(group):
+            move(a, "audio", first_a + lanes[n])
+
+    short = []
+    for it, c in matched:
+        head, tail = extend(it, "left", h), extend(it, "right", h)
+        for a in partners[c["id"]]:
+            extend(a, "left", head)
+            extend(a, "right", tail)
+        data = {"id": c["id"], "head": head, "tail": tail, "handle": h}
+        it.AddMarker(float(it.GetLeftOffset() + head), "Blue", "roundtrip", c["label"], 1.0, MARK + json.dumps(data))
+        if head < h or tail < h:
+            short.append("%s: missing %d head / %d tail frames" % (c["label"], h - head, h - tail))
+        if abs(c.get("speed", 1) - 1) > 0.001 or c.get("reversed"):
+            log("CHECK SPEED BY EYE: %s should be at %d%%%s" % (c["label"], round(c["speed"] * 100),
+                                                                " reversed" if c.get("reversed") else ""))
+    for s in short:
+        log("Premiere will fill with reversed frames - " + s)
+    for name in unmatched:
+        log("Not in the Premiere export, left unextended: " + name)
+    log("Relayered %d clips into '%s'. Grade this timeline." % (len(matched), tl.GetName()))
+
+
+def next_version(folder, clip_key):
+    n = 0
+    for f in os.listdir(folder):
+        if f.endswith(".crt.json"):
+            try:
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    d = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if d.get("id") == clip_key:
+                n = max(n, d.get("version", 0))
+    return n + 1
+
+
+def file_name(template, label, version, timeline):
+    out = template.replace("{name}", label).replace("{version}", "%02d" % version)
+    out = out.replace("{timeline}", timeline).replace("{date}", datetime.date.today().isoformat())
+    return re.sub(r'[<>:"/\\|?*]', "_", out)
+
+
+def find_codec(project, fmt_ext, *words):
+    for desc, codec in (project.GetRenderCodecs(fmt_ext) or {}).items():
+        text = (desc + " " + codec).lower().replace(".", "")
+        if all(w in text for w in words):
+            return codec
+    return None
+
+
+def pick_format(project, preset, mpi):
+    """Returns (format, codec, extension) or raises with a plain reason."""
+    source = mpi.GetClipProperty("File Path")
+    ext = os.path.splitext(source)[1].lower().lstrip(".")
+    codec_text = str(mpi.GetClipProperty("Video Codec")).lower()
+    depth = str(mpi.GetClipProperty("Bit Depth"))
+    if preset == "ProRes 422 HQ":
+        fmt, codec, out = "mov", find_codec(project, "mov", "prores", "422", "hq"), "mov"
+    elif preset == "QuickTime/H.264":
+        fmt, codec, out = "mov", find_codec(project, "mov", "264"), "mov"
+    else:
+        # MP4 cannot hold 32-bit float PCM audio, so MP4 sources go in a QuickTime wrapper.
+        out = "mov" if ext in ("mp4", "mov") else ext
+        fmt = out
+        if "265" in codec_text or "hevc" in codec_text:
+            codec = find_codec(project, fmt, "265")
+        elif "264" in codec_text or "avc" in codec_text:
+            codec = find_codec(project, fmt, "264")
+            if "10" in depth:
+                raise RuntimeError("Source is 10-bit H.264 (%s). Resolve's H.264 encoder is normally 8-bit, so "
+                                   "'Original' would lose quality. Choose ProRes 422 HQ." % base(source))
+        elif "prores" in codec_text:
+            tail = codec_text.split("prores", 1)[1].split()
+            codec = find_codec(project, fmt, "prores", *tail)
+        else:
+            codec = None
+    if not codec:
+        raise RuntimeError("Resolve on this computer cannot encode preset '%s' for %s (codec: %s). "
+                           "Choose ProRes 422 HQ." % (preset, base(source), codec_text))
+    return fmt, codec, out
+
+
+def export_clips(resolve, cfg, log):
+    project = resolve.GetProjectManager().GetCurrentProject()
+    tl = project.GetCurrentTimeline()
+    if not tl:
+        raise RuntimeError("Open the relayered timeline first.")
+    manifest = read_manifest(cfg)
+    by_id = {c["id"]: c for c in manifest["clips"]}
+    folder = os.path.join(cfg["export"] or cfg["exchange"], "GRADED")
+    os.makedirs(folder, exist_ok=True)
+    fps = timeline_fps(tl)
+
+    videos = list(items(tl, "video"))
+    audios = list(items(tl, "audio"))
+    jobs = [(t, it, clip_id(it)) for t, it in videos]
+    jobs = [j for j in jobs if j[2] and j[2]["id"] in by_id]
+    if not jobs:
+        raise RuntimeError("No relayered clips found. Run Relayer first.")
+
+    # Check every clip can be encoded before rendering any of them.
+    formats = [pick_format(project, cfg["preset"], it.GetMediaPoolItem()) for _, it, _ in jobs]
+
+    counts = {k: tl.GetTrackCount(k) for k in ("video", "audio")}
+    enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
+    project.SetCurrentRenderMode(1)  # single clip
+    done = 0
+    try:
+        for (track, it, info), (fmt, codec, ext) in zip(jobs, formats):
+            clip = by_id[info["id"]]
+            start, end = int(it.GetStart()), int(it.GetEnd())
+            audio_tracks = {t for t, a in audios
+                            if base(media_path(a)) == base(media_path(it)) and a.GetStart() < end and a.GetEnd() > start
+                            and abs(a.GetStart() - start) <= 1}
+            for i in range(1, counts["video"] + 1):
+                tl.SetTrackEnable("video", i, i == track)
+            for i in range(1, counts["audio"] + 1):
+                tl.SetTrackEnable("audio", i, i in audio_tracks)
+            version = next_version(folder, info["id"])
+            name = file_name(cfg["template"], clip["label"], version, manifest.get("timeline", ""))
+            if os.path.exists(os.path.join(folder, name + "." + ext)):
+                raise RuntimeError("%s.%s already exists. Keep {name} and {version} in the naming template." % (name, ext))
+
+            mpi = it.GetMediaPoolItem()
+            if not project.SetCurrentRenderFormatAndCodec(fmt, codec):
+                raise RuntimeError("Resolve rejected format %s / %s." % (fmt, codec))
+            settings = {"SelectAllFrames": False, "MarkIn": start, "MarkOut": end - 1,
+                        "TargetDir": folder, "CustomName": name, "ExportVideo": True, "ExportAudio": bool(audio_tracks)}
+            res = re.match(r"(\d+)\s*x\s*(\d+)", str(mpi.GetClipProperty("Resolution")))
+            if res:
+                settings["FormatWidth"], settings["FormatHeight"] = int(res.group(1)), int(res.group(2))
+            if audio_tracks:
+                rate = re.sub(r"[^\d]", "", str(mpi.GetClipProperty("Sample Rate")))
+                settings.update({"AudioCodec": "lpcm", "AudioBitDepth": 32,
+                                 "AudioSampleRate": int(rate) if rate else 48000})
+            if cfg["preset"] == "Original":
+                kbps = re.sub(r"[^\d]", "", str(mpi.GetClipProperty("Bit Rate") or ""))
+                settings["VideoQuality"] = int(kbps) if kbps and ("264" in codec or "265" in codec) else "Best"
+                if "10" in str(mpi.GetClipProperty("Bit Depth")) and "265" in codec:
+                    settings["EncodingProfile"] = "Main10"
+            else:
+                settings["VideoQuality"] = "Best"
+            if not project.SetRenderSettings(settings):
+                raise RuntimeError("Resolve rejected the render settings for %s." % name)
+            job = project.AddRenderJob()
+            if not job or not project.StartRendering([job], False):
+                raise RuntimeError("Could not start the render for %s." % name)
+            log("Rendering %s ..." % name)
+            while project.IsRenderingInProgress():
+                time.sleep(0.5)
+            status = project.GetRenderJobStatus(job) or {}
+            if status.get("JobStatus") != "Complete":
+                raise RuntimeError("Render failed for %s: %s" % (name, status.get("Error", status.get("JobStatus"))))
+            sidecar = {"id": info["id"], "version": version, "file": name + "." + ext, "fps": fps,
+                       "headFrames": info["head"], "tailFrames": info["tail"], "handleFrames": info["handle"],
+                       "bodyFrames": end - start - info["head"] - info["tail"], "totalFrames": end - start,
+                       "source": clip["path"], "sourceStartFrame": it.GetSourceStartFrame(),
+                       "sourceEndFrame": it.GetSourceEndFrame(), "hasAudio": bool(audio_tracks)}
+            with open(os.path.join(folder, name + ".crt.json"), "w", encoding="utf-8") as f:
+                json.dump(sidecar, f, indent=2)
+            done += 1
+    finally:
+        for (kind, i), state in enabled.items():
+            tl.SetTrackEnable(kind, i, state)
+    log("Done. %d clips exported to %s" % (done, folder))
+
+
+PRESET_NOTES = {
+    "Original": "Matches each source's codec and size. Stops if Resolve can't do that without losing quality.",
+    "QuickTime/H.264": "Smaller files. 8-bit on most computers.",
+    "ProRes 422 HQ": "Large files, the safest choice for keeping the grade exactly as you see it.",
+}
+STYLE = """
+QWidget { color: #dcdcdc; font-size: 13px; }
+QPushButton { background: #2f2f33; border: 1px solid #46464c; border-radius: 4px; padding: 7px 14px; }
+QPushButton:hover { border-color: #77777f; }
+QPushButton#relayer, QPushButton#export, QPushButton#save { background: #7b8cff; border-color: #7b8cff; color: #10122a; font-weight: bold; }
+QLineEdit, QTextEdit, QComboBox { background: #161618; border: 1px solid #3a3a40; border-radius: 4px; padding: 5px; }
+"""
+
+
+def main(resolve, fusion, bmd):
+    ui = fusion.UIManager
+    disp = bmd.UIDispatcher(ui)
+    cfg = load_config()
+
+    def text(value, **extra):
+        return ui.Label(dict({"Text": value, "Weight": 0, "WordWrap": True}, **extra))
+
+    def row(label, *widgets):
+        return ui.HGroup({"Weight": 0}, [ui.Label({"Text": label, "MinimumSize": [130, 0], "Weight": 0})] + list(widgets))
+
+    def field(key):
+        return ui.LineEdit({"ID": key, "Text": str(cfg[key])})
+
+    def button(ident, label):
+        return ui.Button({"ID": ident, "Text": label, "Weight": 0})
+
+    win = disp.AddWindow({"ID": "crt", "WindowTitle": "Color Roundtrip", "Geometry": [200, 200, 660, 620],
+                          "StyleSheet": STYLE},
+        ui.VGroup({"Spacing": 10}, [
+            ui.TabBar({"ID": "tabs", "Weight": 0}),
+            ui.Stack({"ID": "stack", "Weight": 0}, [
+                ui.VGroup({"Spacing": 6}, [
+                    text("<b>1. Relayer</b>  Run on the imported XML. Adds handles on a copy of the timeline."),
+                    button("relayer", "Relayer"),
+                    text("<b>2. Grade</b>  Grade the relayered timeline shot by shot."),
+                    text("<b>3. Export</b>  Renders every clip on its own into the GRADED folder."),
+                    button("export", "Export graded clips")]),
+                ui.VGroup({"Spacing": 6}, [
+                    row("Buffer (seconds)", field("buffer")),
+                    row("Exchange folder", field("exchange"), button("browseExchange", "Browse")),
+                    row("Export folder", field("export"), button("browseExport", "Browse")),
+                    text("Leave the export folder blank to use the exchange folder."),
+                    row("File name", field("template")),
+                    text("You can use {name} {version} {timeline} {date}"),
+                    row("Export preset", ui.ComboBox({"ID": "preset"})),
+                    text("", ID="note"),
+                    button("save", "Save settings")])]),
+            ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
+                         "PlaceholderText": "Results and warnings show up here."}),
+        ]))
+    ui_items = win.GetItems()
+    for t in ("Roundtrip", "Settings"):
+        ui_items["tabs"].AddTab(t)
+    for p in PRESETS:
+        ui_items["preset"].AddItem(p)
+    ui_items["preset"].CurrentText = cfg["preset"]
+    ui_items["note"].Text = PRESET_NOTES.get(cfg["preset"], "")
+
+    def log(msg):
+        ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
+
+    def gather():
+        for k in ("buffer", "exchange", "export", "template"):
+            cfg[k] = ui_items[k].Text.strip()
+        cfg["preset"] = ui_items["preset"].CurrentText
+        try:
+            float(cfg["buffer"])
+        except ValueError:
+            raise RuntimeError("Buffer must be a number of seconds.")
+        save_config(cfg)
+
+    def run(fn):
+        def handler(ev):
+            ui_items["log"].PlainText = ""
+            try:
+                gather()
+                fn(resolve, cfg, log) if fn else log("Settings saved.")
+            except Exception as exc:
+                log("STOPPED: %s" % exc)
+        return handler
+
+    def browse(key):
+        def handler(ev):
+            chosen = fusion.RequestDir()
+            if chosen:
+                ui_items[key].Text = str(chosen)
+        return handler
+
+    def switch(ev):
+        ui_items["stack"].CurrentIndex = ev["Index"]
+
+    def preset_changed(ev):
+        ui_items["note"].Text = PRESET_NOTES.get(ui_items["preset"].CurrentText, "")
+
+    def close(ev):
+        disp.ExitLoop()
+
+    win.On.tabs.CurrentChanged = switch
+    win.On.preset.CurrentIndexChanged = preset_changed
+    win.On.relayer.Clicked = run(relayer)
+    win.On.export.Clicked = run(export_clips)
+    win.On.save.Clicked = run(None)
+    win.On.browseExchange.Clicked = browse("exchange")
+    win.On.browseExport.Clicked = browse("export")
+    win.On.crt.Close = close
+    win.Show()
+    disp.RunLoop()
+    win.Hide()
+
+
+if "resolve" in globals():
+    main(globals()["resolve"], globals().get("fusion") or globals()["resolve"].Fusion(), globals()["bmd"])

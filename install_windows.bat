@@ -1,0 +1,10 @@
+@echo off
+rem Right-click > Run as administrator (needed for the Resolve scripts folder).
+set "HERE=%~dp0"
+xcopy /E /I /Y "%HERE%premiere\com.colorroundtrip.panel" "%APPDATA%\Adobe\CEP\extensions\com.colorroundtrip.panel"
+for %%v in (11 12) do reg add "HKCU\Software\Adobe\CSXS.%%v" /v PlayerDebugMode /t REG_SZ /d 1 /f
+set "DEST=%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Fusion\Scripts\Utility"
+if not exist "%DEST%" mkdir "%DEST%"
+copy /Y "%HERE%resolve\Color Roundtrip.py" "%DEST%\"
+echo Done. Restart Premiere and Resolve.
+pause

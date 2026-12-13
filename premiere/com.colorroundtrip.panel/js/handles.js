@@ -1,0 +1,68 @@
+/* Finds the newest graded version of a clip and builds reversed handles with ffmpeg. */
+(function (root) {
+  var fs = require('fs'), path = require('path'), cp = require('child_process');
+
+  function latestGraded(folder, id) {
+    var best = null;
+    fs.readdirSync(folder).forEach(function (f) {
+      if (!/\.crt\.json$/.test(f)) return;
+      var d;
+      try { d = JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8')); } catch (e) { return; }
+      if (d.id !== id || !fs.existsSync(path.join(folder, d.file))) return;
+      if (!best || d.version > best.version) best = d;
+    });
+    return best;
+  }
+
+  function probe(ffmpeg, file) {
+    // ffmpeg prints stream details on stderr and exits non-zero when given no output.
+    return cp.spawnSync(ffmpeg, ['-hide_banner', '-i', file], { encoding: 'utf8' }).stderr || '';
+  }
+
+  function makeReverse(ffmpeg, src, first, count, fps, hasAudio, out) {
+    var info = probe(ffmpeg, src), rate = (info.match(/(\d+) Hz/) || [0, 48000])[1];
+    var tags = [];
+    var m = info.match(/yuv\w+\((tv|pc)(?:, *([\w-]+)(?:\/([\w-]+)\/([\w-]+))?)?/);
+    if (m) {
+      tags.push('-color_range', m[1]);
+      var space = m[2], prim = m[3] || m[2], trc = m[4] || m[2];
+      if (space && !/unknown|progressive/.test(space)) tags.push('-colorspace', space);
+      if (prim && !/unknown|progressive/.test(prim)) tags.push('-color_primaries', prim);
+      if (trc && !/unknown|progressive/.test(trc)) tags.push('-color_trc', trc);
+    }
+    var vf = 'trim=start_frame=' + first + ':end_frame=' + (first + count) + ',reverse,setpts=PTS-STARTPTS';
+    var args = ['-y', '-v', 'error', '-i', src];
+    if (hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=' + rate + ':cl=stereo');
+    args.push('-map', '0:v:0', '-vf', vf);
+    if (hasAudio) args.push('-map', '1:a:0', '-c:a', 'pcm_f32le', '-t', String(count / fps));
+    args.push('-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-frames:v', String(count));
+    args = args.concat(tags, [out]);
+    var r = cp.spawnSync(ffmpeg, args, { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error('ffmpeg failed: ' + (r.stderr || (r.error && r.error.message)));
+    return out;
+  }
+
+  /* Returns paths and positions (seconds inside the nest) for one graded clip. */
+  function buildPieces(cfg, graded, data, buffer) {
+    var fps = data.fps, want = Math.round(buffer * fps), src = path.join(graded, data.file);
+    var head = Math.min(data.headFrames, want), tail = Math.min(data.tailFrames, want);
+    if (data.headFrames > want || data.tailFrames > want) throw new Error('Buffer here is smaller than the one used in Resolve.');
+    var out = { color: src, colorAt: (want - head) / fps, pieces: [], body: data.bodyFrames / fps };
+    var stem = src.replace(/\.[^.]+$/, '');
+    function piece(tag, count, at, atStart) {
+      if (count <= 0) return;
+      if (count > data.totalFrames) throw new Error(data.file + ' is too short to fill the handle by reversing it.');
+      var spare = data.totalFrames > count ? 1 : 0;  // skip the boundary frame so it is not shown twice
+      var first = atStart ? spare : data.totalFrames - count - spare;
+      var file = stem + '_rev' + tag + '.mov';
+      makeReverse(cfg.ffmpeg, src, first, count, fps, data.hasAudio, file);
+      out.pieces.push({ path: file, at: at });
+    }
+    piece('HEAD', want - head, 0, true);
+    piece('TAIL', want - tail, (want + data.bodyFrames + tail) / fps, false);
+    return out;
+  }
+  var api = { latestGraded: latestGraded, makeReverse: makeReverse, buildPieces: buildPieces };
+  root.Handles = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : this);
