@@ -12,7 +12,7 @@
     $('log').appendChild(line);
     $('log').scrollTop = $('log').scrollHeight;
   }
-  var SWATCHES = ['#7b8cff', '#4cc2ff', '#3fd0a4', '#9bd65b', '#f2c14e', '#ff8a5b', '#ff6b8a', '#c18cff'];
+  var SWATCHES = ['#7b8cff', '#4cc2ff', '#3fd0a4', '#9bd65b', '#f2c14e', '#ff8a5b', '#ff6b8a', '#c18cff', '#e5383b'];
   function rgb(hex) { return [1, 3, 5].map(function (i) { return parseInt(hex.substr(i, 2), 16); }); }
   function hueColor(h) {  // saturation 80%, lightness 68%
     function ch(n) {
@@ -29,7 +29,7 @@
   }
   function theme(hex) {
     if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
-    var c = rgb(hex), light = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 140;
+    var c = rgb(hex), light = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 100;
     var css = document.documentElement.style;
     css.setProperty('--go', hex);
     css.setProperty('--on-go', light ? '#111' : '#fff');

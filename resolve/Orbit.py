@@ -408,7 +408,7 @@ def export_clips(resolve, cfg, log):
 
 
 THEMES = [("Violet", "#7b8cff"), ("Blue", "#4cc2ff"), ("Teal", "#3fd0a4"), ("Green", "#9bd65b"),
-          ("Gold", "#f2c14e"), ("Orange", "#ff8a5b"), ("Pink", "#ff6b8a"), ("Purple", "#c18cff")]
+          ("Gold", "#f2c14e"), ("Orange", "#ff8a5b"), ("Pink", "#ff6b8a"), ("Purple", "#c18cff"), ("Blood red", "#e5383b")]
 
 
 def style_for(accent):
@@ -416,7 +416,7 @@ def style_for(accent):
     if not re.match(r"#[0-9a-fA-F]{6}$", accent):
         accent = DEFAULTS["theme"]
     r, g, b = (int(accent[i:i + 2], 16) for i in (1, 3, 5))
-    ink = "#111111" if 0.299 * r + 0.587 * g + 0.114 * b > 140 else "#ffffff"
+    ink = "#111111" if 0.299 * r + 0.587 * g + 0.114 * b > 100 else "#ffffff"
     return STYLE.replace("ACCENT", accent).replace("INK", ink)
 
 

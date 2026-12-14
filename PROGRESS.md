@@ -14,6 +14,8 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 
 - [x] Main tab with centered logo banner in both panels
 
+- [x] Tighter, centered banner; blood red theme
+
 ## Not yet confirmed in the real apps
 - Premiere nesting and effect copy (tested only against a mock)
 - Resolve Relayer and export (tested only against a mock)
