@@ -177,6 +177,12 @@
     b.style.background = hex;
     b.onclick = function () { pick(hex); };
     $('swatches').appendChild(b);
+    if (hex === SWATCHES[0]) {
+      var line = document.createElement('span');
+      line.className = 'divider';
+      line.setAttribute('aria-hidden', 'true');
+      $('swatches').appendChild(line);
+    }
   });
   $('hue').oninput = function () { theme(hueColor(Number($('hue').value))); };
   $('hue').onchange = function () { pick($('theme').value); };
