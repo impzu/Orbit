@@ -46,7 +46,7 @@
   function buildPieces(cfg, graded, data, buffer) {
     var fps = data.fps, want = Math.round(buffer * fps), src = path.join(graded, data.file);
     var head = Math.min(data.headFrames, want), tail = Math.min(data.tailFrames, want);
-    if (data.headFrames > want || data.tailFrames > want) throw new Error('Buffer here is smaller than the one used in Resolve.');
+    if (data.handleFrames !== want) throw new Error('Buffer mismatch: Resolve used ' + (data.handleFrames / fps).toFixed(2) + 's, Premiere is set to ' + buffer + 's.');
     var out = { color: src, colorAt: (want - head) / fps, pieces: [], body: data.bodyFrames / fps };
     var stem = src.replace(/\.[^.]+$/, '');
     function piece(tag, count, at, atStart) {
@@ -55,7 +55,8 @@
       var spare = data.totalFrames > count ? 1 : 0;  // skip the boundary frame so it is not shown twice
       var first = atStart ? spare : data.totalFrames - count - spare;
       var file = stem + '_rev' + tag + '.mov';
-      makeReverse(cfg.ffmpeg, src, first, count, fps, data.hasAudio, file);
+      var made = fs.existsSync(file) && fs.statSync(file).size > 0 && fs.statSync(file).mtimeMs >= fs.statSync(src).mtimeMs;
+      if (!made) makeReverse(cfg.ffmpeg, src, first, count, fps, data.hasAudio, file);
       out.pieces.push({ path: file, at: at });
     }
     piece('HEAD', want - head, 0, true);

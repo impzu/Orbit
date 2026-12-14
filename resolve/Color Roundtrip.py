@@ -253,6 +253,16 @@ def pick_format(project, preset, mpi):
     return fmt, codec, out
 
 
+def show_in_media_pool(project, paths, log):
+    """Import the renders into a GRADED bin so the results are visible in Resolve."""
+    pool = project.GetMediaPool()
+    root, previous = pool.GetRootFolder(), pool.GetCurrentFolder()
+    target = next((f for f in root.GetSubFolderList() if f.GetName() == "GRADED"), None) or pool.AddSubFolder(root, "GRADED")
+    if not (target and pool.SetCurrentFolder(target) and pool.ImportMedia(paths)):
+        log("The files are exported, but could not be added to the media pool.")
+    pool.SetCurrentFolder(previous)
+
+
 def export_clips(resolve, cfg, log):
     project = resolve.GetProjectManager().GetCurrentProject()
     tl = project.GetCurrentTimeline()
@@ -278,6 +288,7 @@ def export_clips(resolve, cfg, log):
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
     done = 0
+    rendered = []
     try:
         for (track, it, info), (fmt, codec, ext) in zip(jobs, formats):
             clip = by_id[info["id"]]
@@ -324,6 +335,8 @@ def export_clips(resolve, cfg, log):
             status = project.GetRenderJobStatus(job) or {}
             if status.get("JobStatus") != "Complete":
                 raise RuntimeError("Render failed for %s: %s" % (name, status.get("Error", status.get("JobStatus"))))
+            if not os.path.isfile(os.path.join(folder, name + "." + ext)):
+                raise RuntimeError("Resolve reported success but %s.%s is not in the GRADED folder." % (name, ext))
             sidecar = {"id": info["id"], "version": version, "file": name + "." + ext, "fps": fps,
                        "headFrames": info["head"], "tailFrames": info["tail"], "handleFrames": info["handle"],
                        "bodyFrames": end - start - info["head"] - info["tail"], "totalFrames": end - start,
@@ -332,9 +345,11 @@ def export_clips(resolve, cfg, log):
             with open(os.path.join(folder, name + ".crt.json"), "w", encoding="utf-8") as f:
                 json.dump(sidecar, f, indent=2)
             done += 1
+            rendered.append(os.path.join(folder, name + "." + ext))
     finally:
         for (kind, i), state in enabled.items():
             tl.SetTrackEnable(kind, i, state)
+    show_in_media_pool(project, rendered, log)
     log("Done. %d clips exported to %s" % (done, folder))
 
 

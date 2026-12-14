@@ -263,6 +263,8 @@ function crtNest(a) {
     // Outside: swap the originals for the nest, showing only the body so no neighbour is touched.
     nestItem.setInPoint(B, 4);
     nestItem.setOutPoint(B + (end - start), 4);
+    nest.setInPoint(B);
+    nest.setOutPoint(B + (end - start));
     var videoFx = crtSnapshot(video, warnings);
     var audioFx = audio.length ? crtSnapshot(audio[0].clip, warnings) : null;
     var aTrack = audio.length ? audio[0].track : -1;
@@ -278,6 +280,9 @@ function crtNest(a) {
     crtEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - start) < tol) placedV = c; });
     crtEach(seq.audioTracks, function (c, t) { if (t === aTrack && Math.abs(c.start.seconds - start) < tol) placedA = c; });
     if (!placedV) throw new Error('Could not place the nest for ' + job.label + '. Use Edit > Undo.');
+    if (Math.abs(placedV.end.seconds - end) > tol) {
+      throw new Error('The nest for ' + job.label + ' landed with the wrong length and may have covered the next clip. Use Edit > Undo.');
+    }
     var mapTime = function (k) { return B + (k - origIn); };
     crtApply(videoFx, placedV, seq, 'video', vt, mapTime, warnings);
     if (placedA && audioFx) crtApply(audioFx, placedA, seq, 'audio', aTrack, mapTime, warnings);

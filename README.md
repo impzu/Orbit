@@ -5,9 +5,8 @@
 Run the installer again after every pull.
 
 ## Install
-Needs: Premiere 26, DaVinci Resolve **Studio 21.2 or newer**, Python 3 (64-bit), ffmpeg.
+Needs: Windows, Premiere 26, DaVinci Resolve **Studio 21.2 or newer**, Python 3 (64-bit), ffmpeg.
 - Windows: right-click `install_windows.bat` > Run as administrator. ffmpeg: `winget install ffmpeg`.
-- Mac: run `install_mac.command`. ffmpeg: `brew install ffmpeg`.
 - Premiere: Window > Extensions > Color Roundtrip.
 - Resolve: Workspace > Scripts > Utility > Color Roundtrip.
 
@@ -40,4 +39,6 @@ Send me any `STOPPED:` message or warning from either panel's log.
 - **Mixed frame rates:** graded clips are rendered at the timeline's frame rate.
 - **Reversed handles:** made by Premiere's panel with ffmpeg (ProRes, silent). The "missing handle" note is a
   `.crt.json` file beside each graded clip. Keep those files.
+- **J and L cuts:** audio that doesn't start with its picture is left on the timeline as it is, not replaced.
+- **New grade versions:** import again from your original timeline. Clips already nested are skipped.
 - **Skipped:** titles, adjustment layers, nests, multicam and disabled clips.
