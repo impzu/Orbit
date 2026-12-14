@@ -39,10 +39,11 @@ progress:not([value]),progress[value="0"]{visibility:hidden}
 .swatch.on{box-shadow:0 0 0 2px var(--text)}
 #hue{-webkit-appearance:none;width:100%;height:12px;border:0;border-radius:6px;padding:0;margin:0 0 8px;background:linear-gradient(90deg,#ff6b6b,#ffe66b,#6bff6b,#6bffff,#6b6bff,#ff6bff,#ff6b6b)}
 #hue::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #111}
-.brand{display:flex;align-items:center;gap:5px;margin-right:auto;font-size:15px;font-weight:800}.brand img{width:28px;height:28px}
+.banner{display:block;width:100%;max-width:440px;margin:0 auto 18px;border-radius:8px}
 </style></head><body>
-<nav><span class="brand"><img src="logo.svg" alt="">Orbit.</span><button class="tab on" data-t="main">Roundtrip</button><button class="tab" data-t="settings">Settings</button></nav>
+<nav><button class="tab on" data-t="main">Main</button><button class="tab" data-t="settings">Settings</button></nav>
 <section id="main" class="on">
+  <img class="banner" src="banner.svg" alt="Orbit.">
   <ol>
     <li><h2>Send the cut to Resolve</h2><p>Exports the open timeline with effects removed. Speed changes stay.</p>
       <button class="btn run primary" id="export">Export timeline XML</button><button class="btn" id="openFolder">Open folder</button></li>

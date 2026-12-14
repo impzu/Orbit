@@ -83,3 +83,17 @@ _, tw = title(0, 0, 250, "#fff", "#ffc83d")
 word, _ = title((1024-tw)/2, 1112, 250, "#ffffff", "#ffc83d")
 open("orbit-logo-title.svg", "w").write(svg(1024, 1220, bg(1024, 1220) + f'<g transform="translate(0 -40)">{mark()}</g>' + word))
 open("orbit-mark.svg", "w").write(svg(1024, 1024, mark()))  # transparent background
+
+# Horizontal lockup: mark on the left, wordmark on the right, one margin all round.
+from fontTools.pens.boundsPen import BoundsPen
+MX0, MY0, MX1, MY1 = 115, 236, 906, 708          # visible bounds of the mark
+MARGIN, GAP, SIZE = 110, 100, 400
+f = TTFont("outfit-latin-800-normal.woff")
+gs = f.getGlyphSet(); o = BoundsPen(gs); gs[f.getBestCmap()[ord("O")]].draw(o)
+scale = SIZE / f["head"].unitsPerEm
+o_mid = (o.bounds[1] + o.bounds[3]) / 2 * scale    # centre the capital O on the planet
+_, tw = title(0, 0, SIZE, "#fff", "#ffc83d")
+left = MARGIN + (MX1 - MX0) + GAP - o.bounds[0] * scale
+W = round(left + tw - 10 + MARGIN); H = (MY1 - MY0) + 2 * MARGIN
+word, _ = title(left, MARGIN + (512 - MY0) + o_mid, SIZE, "#ffffff", "#ffc83d")
+open("orbit-banner.svg", "w").write(svg(W, H, bg(W, H) + f'<g transform="translate({MARGIN-MX0} {MARGIN-MY0})">{mark()}</g>' + word))

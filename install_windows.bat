@@ -7,5 +7,7 @@ set "DEST=%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Fusion\Scripts\Utility
 if not exist "%DEST%" mkdir "%DEST%"
 del /Q "%DEST%\Color Roundtrip.py" 2>nul
 copy /Y "%HERE%resolve\Orbit.py" "%DEST%\"
+if not exist "%APPDATA%\Orbit" mkdir "%APPDATA%\Orbit"
+copy /Y "%HERE%resolve\banner.png" "%APPDATA%\Orbit\"
 echo Done. Restart Premiere and Resolve.
 pause

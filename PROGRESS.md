@@ -12,6 +12,8 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 
 - [x] Renamed to Orbit; logo in assets/
 
+- [x] Main tab with centered logo banner in both panels
+
 ## Not yet confirmed in the real apps
 - Premiere nesting and effect copy (tested only against a mock)
 - Resolve Relayer and export (tested only against a mock)

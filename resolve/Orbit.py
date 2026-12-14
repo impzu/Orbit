@@ -420,6 +420,15 @@ def style_for(accent):
     return STYLE.replace("ACCENT", accent).replace("INK", ink)
 
 
+BANNER = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Orbit", "banner.png")
+
+
+def banner_text():
+    if os.path.isfile(BANNER):
+        return "<img src='%s'>" % BANNER.replace("\\", "/")
+    return "<h1>Orbit.</h1>"  # the installer has not copied the image
+
+
 PRESET_NOTES = {
     "Original": "Matches each source's codec and size. Stops if Resolve can't do that without losing quality.",
     "QuickTime/H.264": "Smaller files. 8-bit on most computers.",
@@ -457,6 +466,7 @@ def main(resolve, fusion, bmd):
             ui.TabBar({"ID": "tabs", "Weight": 0}),
             ui.Stack({"ID": "stack", "Weight": 0}, [
                 ui.VGroup({"Spacing": 6}, [
+                    text(banner_text(), Alignment={"AlignHCenter": True}),
                     text("<b>1. Relayer</b>  Run on the imported XML. Adds handles on a copy of the timeline."),
                     button("relayer", "Relayer"),
                     text("<b>2. Grade</b>  Grade the relayered timeline shot by shot."),
@@ -477,7 +487,7 @@ def main(resolve, fusion, bmd):
                          "PlaceholderText": "Results and warnings show up here."}),
         ]))
     ui_items = win.GetItems()
-    for t in ("Roundtrip", "Settings"):
+    for t in ("Main", "Settings"):
         ui_items["tabs"].AddTab(t)
     for p in PRESETS:
         ui_items["preset"].AddItem(p)
