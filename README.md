@@ -17,7 +17,7 @@ again. Orbit automates those steps.
 ## How it works
 1. **Premiere: Export timeline XML.** Orbit writes an XML file (a text description of your timeline) with the
    cuts and speed changes, and without effects, transforms, transitions or adjustment layers.
-2. **Resolve: import the XML**, then press **Relayer**. On a copy of the timeline, Orbit spreads clips across
+2. **Resolve: press Import XML** and pick the file, then press **Relayer**. On a copy of the timeline, Orbit spreads clips across
    tracks and adds "handles": about a second of extra footage before and after each clip.
 3. **Grade** each shot.
 4. **Resolve: Export graded clips.** Every clip is rendered on its own.
@@ -53,7 +53,7 @@ The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which t
 | Setting | Where | What it does |
 |---|---|---|
 | Buffer | both | Handle length in seconds (default 1). **Must match in both apps.** |
-| XML folder | both | Where the XML and clip list go |
+| XML folder | Premiere | Where the XML and clip list go |
 | Video folder | both | Where graded clips go |
 | ffmpeg | Premiere | Full path, if it is not found automatically |
 | Bin for nests | Premiere | Default `NESTS` |
@@ -72,8 +72,8 @@ Leave the folder boxes empty to use the defaults:
     graded\                  graded clips and reversed handles
 ```
 
-If you choose your own folders, set the same ones in both panels. Resolve puts its renders in a `GRADED`
-folder inside the folder you pick, so point Premiere's video folder at that `GRADED` folder.
+Resolve reads the clip list from beside the XML you import. If you choose your own video folder, Resolve
+puts its renders in a `GRADED` folder inside it, so point Premiere's video folder at that `GRADED` folder.
 
 ## Export presets
 - **Original** tries to match each source file's format. It stops if that would lose quality
@@ -91,7 +91,9 @@ mode: the picture should be black.
 
 ## Good to know
 - **Disabled clips** are sent too. Grade them; their nests come back disabled.
-- **Speed changes:** check retimed clips after importing into Resolve, as its XML import may misplace them.
+- **Speed changes are not applied by the Import XML button.** Resolve's script import ignores them. The log
+  names the affected clips. For those timelines, try **File > Import > Timeline** instead, or set the speeds
+  by hand, before pressing Relayer.
 - **Transitions** are not re-added to the nests. Add them again afterwards.
 - **Effects** are re-applied using undocumented Premiere scripting. Check masks, curves and third-party effects.
 - **Nests, multicam and merged clips** are included but are the least tested.

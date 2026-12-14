@@ -7,7 +7,7 @@ HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser
 PROJECTS = os.path.join(HOME, "projects")
 CONFIG = os.path.join(HOME, "orbit_resolve.json")
 MARK = "orbit:"  # prefix of the marker data that identifies a relayered clip
-DEFAULTS = {"version": 2, "buffer": "1.0", "xml": "", "video": "",
+DEFAULTS = {"version": 2, "buffer": "1.0", "video": "", "imports": {},
             "template": "COLOR_{name}_v{version}", "preset": "Original", "theme": "#7b8cff"}
 RAW = ("braw", "r3d", "ari", "arx", "crm", "nev")
 PRESETS = ["Original", "QuickTime/H.264", "ProRes 422 HQ"]
@@ -40,17 +40,17 @@ def load_json(path):
 
 
 def find_manifest(cfg, timeline_name):
-    """The clip list Premiere wrote for this timeline. Resolve's project name may differ, so match the timeline."""
-    if cfg["xml"]:
-        found = [os.path.join(cfg["xml"], "orbit_clips.json")]
-    else:
-        found = []
-        if os.path.isdir(PROJECTS):
-            found = [os.path.join(PROJECTS, p, "xml", "orbit_clips.json") for p in os.listdir(PROJECTS)]
+    """The clip list Premiere wrote for this timeline."""
+    wanted = re.sub(r"_relayered_\d{6}$", "", timeline_name)
+    imported = cfg.get("imports", {}).get(wanted, "")
+    if os.path.isfile(imported):
+        return imported
+    found = []
+    if os.path.isdir(PROJECTS):
+        found = [os.path.join(PROJECTS, p, "xml", "orbit_clips.json") for p in os.listdir(PROJECTS)]
     found = [p for p in found if os.path.isfile(p)]
     if not found:
-        raise RuntimeError("No orbit_clips.json found. Run Export in Premiere first.")
-    wanted = re.sub(r"_relayered_\d{6}$", "", timeline_name)
+        raise RuntimeError("No clip list found. Use Import XML, and pick the XML that Premiere exported.")
     same = [p for p in found if load_json(p).get("timeline") == wanted]
     return max(same or found, key=os.path.getmtime)
 
@@ -63,10 +63,12 @@ def read_manifest(path):
 
 
 def graded_folder(cfg, manifest_path):
-    custom = cfg["video"] or cfg["xml"]
-    if custom:
-        return os.path.join(custom, "GRADED")
-    return os.path.join(os.path.dirname(os.path.dirname(manifest_path)), "graded")
+    if cfg["video"]:
+        return os.path.join(cfg["video"], "GRADED")
+    folder = os.path.dirname(manifest_path)
+    if os.path.normcase(os.path.abspath(manifest_path)).startswith(os.path.normcase(os.path.abspath(PROJECTS))):
+        return os.path.join(os.path.dirname(folder), "graded")
+    return os.path.join(folder, "GRADED")  # Premiere was given its own XML folder
 
 
 def timeline_fps(tl):
@@ -324,16 +326,67 @@ def pick_format(project, preset, mpi):
     return fmt, codec, out
 
 
-def default_folders(custom_xml, timeline_name, project_name):
-    """The folders that would be used right now if the boxes were left empty."""
-    blank = dict(DEFAULTS, xml="")
+def default_video_folder(cfg, timeline_name, project_name):
+    """The folder that would be used right now if the box were left empty."""
+    blank = dict(cfg, video="")
     try:
         manifest = find_manifest(blank, timeline_name)
     except (RuntimeError, OSError):
         name = re.sub(r'[<>:"/\\|?*]', "_", project_name) or "<project name>"
         manifest = os.path.join(PROJECTS, name, "xml", "orbit_clips.json")
-    video = graded_folder(dict(blank, xml=custom_xml), manifest)
-    return os.path.dirname(manifest), video
+    return graded_folder(blank, manifest)
+
+
+def import_xml(resolve, cfg, log, path):
+    """Create a timeline from Premiere's XML and remember which clip list belongs to it."""
+    if not path.lower().endswith(".xml"):
+        raise RuntimeError("Pick the .xml file that Premiere exported.")
+    project = resolve.GetProjectManager().GetCurrentProject()
+    if not project:
+        raise RuntimeError("Open a Resolve project first.")
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
+    found = re.search(r"<sequence\b.*?<name>(.*?)</name>", text, re.S)
+    if not found:
+        raise RuntimeError("That file is not a timeline XML.")
+    # Resolve takes the name from inside the file, and returns the old timeline if it already exists.
+    taken = {project.GetTimelineByIndex(i).GetName() for i in range(1, project.GetTimelineCount() + 1)}
+    original = found.group(1).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    name, n = original, 2
+    while name in taken:
+        name, n = "%s %d" % (original, n), n + 1
+    source, temporary = path, None
+    if name != original:
+        escaped = name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        source = temporary = path[:-4] + "_import.xml"
+        with open(temporary, "w", encoding="utf-8") as f:
+            f.write(text[:found.start(1)] + escaped + text[found.end(1):])
+    try:
+        timeline = project.GetMediaPool().ImportTimelineFromFile(source, {"importSourceClips": True})
+    finally:
+        if temporary:
+            os.remove(temporary)
+    if not timeline:
+        raise RuntimeError("Resolve could not import that XML. Check that the footage is where Premiere had it.")
+    project.SetCurrentTimeline(timeline)
+    log("Created timeline '%s'." % timeline.GetName())
+
+    manifest = os.path.join(os.path.dirname(path), "orbit_clips.json")
+    if not os.path.isfile(manifest):
+        log("There is no orbit_clips.json beside that XML, so Relayer may not work. Export from Premiere again.")
+        return
+    cfg.setdefault("imports", {})
+    cfg["imports"] = dict(cfg["imports"], **{timeline.GetName(): manifest})
+    save_config(cfg)
+    retimed = [c["label"] for c in read_manifest(manifest)["clips"]
+               if abs(c.get("speed", 1) - 1) > 0.001 or c.get("reversed")]
+    if retimed:
+        log("SPEED CHANGES ARE MISSING: Resolve's script import does not apply them. Affected clips: %s"
+            % ", ".join(retimed))
+        log("Before Relayer, delete this timeline and try File > Import > Timeline with the same XML, "
+            "or set those speeds by hand.")
+    else:
+        log("Next: press Relayer.")
 
 
 def show_in_media_pool(project, paths, notes, log):
@@ -471,13 +524,17 @@ THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), 
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-def style_for(accent):
+ACTIONS = ("importXml", "relayer", "export", "save")
+BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
+
+
+def style_for(accent, template=None):
     """Stylesheet with the chosen accent, keeping button text readable."""
     if not re.match(r"#[0-9a-fA-F]{6}$", accent):
         accent = DEFAULTS["theme"]
     r, g, b = (int(accent[i:i + 2], 16) for i in (1, 3, 5))
     ink = "#111111" if 0.299 * r + 0.587 * g + 0.114 * b > 100 else "#ffffff"
-    return STYLE.replace("ACCENT", accent).replace("INK", ink)
+    return (template or STYLE).replace("ACCENT", accent).replace("INK", ink)
 
 
 BANNER = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Orbit", "banner.png")
@@ -498,7 +555,6 @@ STYLE = """
 QWidget { color: #dcdcdc; font-size: 13px; }
 QPushButton { background: #2f2f33; border: 1px solid #46464c; border-radius: 4px; padding: 7px 14px; }
 QPushButton:hover { border-color: #77777f; }
-QPushButton#relayer, QPushButton#export, QPushButton#save { background: ACCENT; border-color: ACCENT; color: INK; font-weight: bold; }
 QLineEdit, QTextEdit, QComboBox { background: #161618; border: 1px solid #3a3a40; border-radius: 4px; padding: 5px; }
 """
 
@@ -527,16 +583,17 @@ def main(resolve, fusion, bmd):
             ui.Stack({"ID": "stack", "Weight": 0}, [
                 ui.VGroup({"Spacing": 6}, [
                     text(banner_text(), Alignment={"AlignHCenter": True}),
-                    text("<b>1. Relayer</b>  Run on the imported XML. Adds handles on a copy of the timeline."),
+                    text("<b>1. Import</b>  Pick the XML that Premiere exported. Creates the timeline."),
+                    button("importXml", "Import XML"),
+                    text("<b>2. Relayer</b>  Adds handles on a copy of the timeline."),
                     button("relayer", "Relayer"),
-                    text("<b>2. Grade</b>  Grade the relayered timeline shot by shot."),
-                    text("<b>3. Export</b>  Renders every clip on its own into the GRADED folder."),
+                    text("<b>3. Grade</b>  Grade the relayered timeline shot by shot."),
+                    text("<b>4. Export</b>  Renders every clip on its own into the GRADED folder."),
                     button("export", "Export graded clips")]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Buffer (seconds)", field("buffer")),
-                    row("XML folder", field("xml"), button("browseXml", "Browse")),
                     row("Video folder", field("video"), button("browseVideo", "Browse")),
-                                        row("File name", field("template")),
+                    row("File name", field("template")),
                     text("You can use {name} {version} {timeline} {date}"),
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
                     text("", ID="note"),
@@ -566,7 +623,7 @@ def main(resolve, fusion, bmd):
         ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
 
     def gather():
-        for k in ("buffer", "xml", "video", "template", "theme"):
+        for k in ("buffer", "video", "template", "theme"):
             cfg[k] = ui_items[k].Text.strip()
         cfg["preset"] = ui_items["preset"].CurrentText
         try:
@@ -574,8 +631,13 @@ def main(resolve, fusion, bmd):
         except ValueError:
             raise RuntimeError("Buffer must be a number of seconds.")
         save_config(cfg)
-        win.StyleSheet = style_for(cfg["theme"])
+        apply_theme(cfg["theme"])
         ui_items["themeLabel"].Text = "Theme color (Default)" if cfg["theme"].lower() == DEFAULTS["theme"] else "Theme color"
+
+    def apply_theme(accent):
+        win.StyleSheet = style_for(accent)
+        for ident in ACTIONS:
+            ui_items[ident].StyleSheet = style_for(accent, BUTTON)
 
     def label_theme(code):
         default = code.lower() == DEFAULTS["theme"]
@@ -585,7 +647,7 @@ def main(resolve, fusion, bmd):
         i = ui_items["swatch"].CurrentIndex
         if i < len(THEMES):
             ui_items["theme"].Text = THEMES[i][1]
-            win.StyleSheet = style_for(THEMES[i][1])
+            apply_theme(THEMES[i][1])
         label_theme(ui_items["theme"].Text)
 
     def run(fn):
@@ -622,22 +684,32 @@ def main(resolve, fusion, bmd):
     win.On.relayer.Clicked = run(relayer)
     win.On.export.Clicked = run(export_clips)
     win.On.save.Clicked = run(None)
-    win.On.browseXml.Clicked = browse("xml")
     win.On.browseVideo.Clicked = browse("video")
     win.On.orbit.Close = close
+
     def show_defaults():
-        """Full default paths, in grey, inside the empty folder boxes."""
+        """The full default path, in grey, inside the empty folder box."""
         project = resolve.GetProjectManager().GetCurrentProject()
         timeline = project.GetCurrentTimeline() if project else None
-        xml, video = default_folders(ui_items["xml"].Text.strip(), timeline.GetName() if timeline else "",
-                                     project.GetName() if project else "")
-        ui_items["xml"].PlaceholderText = xml
-        ui_items["video"].PlaceholderText = video
+        folder = default_video_folder(cfg, timeline.GetName() if timeline else "",
+                                      project.GetName() if project else "")
+        ui_items["video"].PlaceholderText = folder
+        ui_items["video"].ToolTip = ui_items["video"].Text or folder
 
-    def folder_changed(ev):
-        show_defaults()
+    def pick_xml(ev):
+        ui_items["log"].PlainText = ""
+        try:
+            gather()
+            os.makedirs(PROJECTS, exist_ok=True)
+            chosen = fusion.RequestFile(PROJECTS)
+            if chosen:
+                import_xml(resolve, cfg, log, str(chosen))
+                show_defaults()
+        except Exception as exc:
+            log("STOPPED: %s" % exc)
 
-    win.On.xml.EditingFinished = folder_changed
+    win.On.importXml.Clicked = pick_xml
+    apply_theme(cfg["theme"])
     show_defaults()
     win.Show()
     disp.RunLoop()

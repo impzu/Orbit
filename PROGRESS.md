@@ -20,6 +20,8 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 
 - [x] Renamed everything to Orbit; default paths shown as placeholders; new README
 - [x] Black video goes into the XML as a generated black file
+- [x] Resolve: Import XML button; XML folder setting removed; theme colors the buttons
+- [ ] Speed changes are lost by scripted XML import (offer: write OTIO for Resolve instead)
 
 ## Not yet confirmed in the real apps
 - Premiere nesting and effect copy (tested only against a mock)
