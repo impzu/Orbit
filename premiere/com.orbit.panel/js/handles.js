@@ -35,7 +35,10 @@
     if (hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=' + rate + ':cl=stereo');
     args.push('-map', '0:v:0', '-vf', vf);
     if (hasAudio) args.push('-map', '1:a:0', '-c:a', 'pcm_f32le', '-t', String(count / fps));
-    args.push('-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-frames:v', String(count));
+    // Graded stills may be transparent, which only ProRes 4444 can carry.
+    var alpha = /yuva/.test(info);
+    args.push('-c:v', 'prores_ks', '-profile:v', alpha ? '4' : '3', '-pix_fmt', alpha ? 'yuva444p10le' : 'yuv422p10le',
+      '-frames:v', String(count));
     args = args.concat(tags, [out]);
     var r = cp.spawnSync(ffmpeg, args, { encoding: 'utf8' });
     if (r.status !== 0) throw new Error('ffmpeg failed: ' + (r.stderr || (r.error && r.error.message)));

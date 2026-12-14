@@ -346,7 +346,9 @@ def pick_format(project, preset, mpi):
     ext = os.path.splitext(source)[1].lower().lstrip(".")
     codec_text = str(mpi.GetClipProperty("Video Codec")).lower()
     depth = str(mpi.GetClipProperty("Bit Depth"))
-    if preset == "ProRes 422 HQ":
+    if preset == "ProRes 4444":
+        fmt, codec, out = "mov", find_codec(project, "mov", "prores", "4444"), "mov"
+    elif preset == "ProRes 422 HQ":
         fmt, codec, out = "mov", find_codec(project, "mov", "prores", "422", "hq"), "mov"
     elif preset == "QuickTime/H.264":
         fmt, codec, out = "mov", find_codec(project, "mov", "264"), "mov"
@@ -470,9 +472,15 @@ def source_of(item):
     return item.GetMediaPoolItem() or NoSource()
 
 
+def is_still(path):
+    return base(path).rsplit(".", 1)[-1] in STILLS
+
+
 def effective_preset(preset, mpi):
     """Raw footage and nests cannot be re-encoded as their own format."""
     path = mpi.GetClipProperty("File Path")
+    if path and is_still(path):
+        return "ProRes 4444"  # the one preset here that keeps a still's transparency
     if preset == "Original" and (not path or path.lower().rsplit(".", 1)[-1] in RAW):
         return "ProRes 422 HQ"
     return preset
@@ -535,16 +543,13 @@ def export_clips(resolve, cfg, log):
     jobs = [j for j in jobs if j[2] and j[2]["id"] in by_id]
     if not jobs:
         raise RuntimeError("No relayered clips found. Run Relayer first.")
-    stills = [j for j in jobs if base(by_id[j[2]["id"]]["path"]).rsplit(".", 1)[-1] in STILLS]
-    if stills:
-        log("Still images are not rendered, so Premiere keeps your originals: %s"
-            % ", ".join(by_id[j[2]["id"]]["label"] for j in stills))
-        jobs = [j for j in jobs if j not in stills]
-
     # Check every clip can be encoded before rendering any of them.
     presets = [effective_preset(cfg["preset"], source_of(it)) for _, it, _ in jobs]
     formats = [pick_format(project, p, source_of(it)) for p, (_, it, _) in zip(presets, jobs)]
-    swapped = sum(p != cfg["preset"] for p in presets)
+    stills = [by_id[info["id"]]["label"] for _, _, info in jobs if is_still(by_id[info["id"]]["path"])]
+    if stills:
+        log("Stills export as ProRes 4444 to keep transparency: %s" % ", ".join(stills))
+    swapped = sum(p != cfg["preset"] and p != "ProRes 4444" for p in presets)
     if swapped:
         log("%d raw or nested clips cannot use 'Original' and will export as ProRes 422 HQ." % swapped)
 
@@ -600,6 +605,9 @@ def export_clips(resolve, cfg, log):
                         picture["EncodingProfile"] = "Main10"
                 else:
                     picture["VideoQuality"] = "Best"
+                alpha = preset == "ProRes 4444"
+                if alpha:
+                    picture.update({"ExportAlpha": True, "AlphaMode": 1})  # 1 = straight alpha
                 apply_settings(project, tl, needed, size, sound, picture, name, log)
                 job = project.AddRenderJob()
                 if not job or not project.StartRendering([job], False):
@@ -612,6 +620,8 @@ def export_clips(resolve, cfg, log):
                     raise RuntimeError("Render failed for %s: %s" % (name, status.get("Error", status.get("JobStatus"))))
                 if not os.path.isfile(os.path.join(folder, name + "." + ext)):
                     raise RuntimeError("Resolve reported success but %s.%s is not in the GRADED folder." % (name, ext))
+                if alpha:
+                    project.SetRenderSettings({"ExportAlpha": False})  # or it carries to the next clip
                 sidecar = {"id": info["id"], "version": version, "file": name + "." + ext, "fps": fps,
                            "headFrames": info["head"], "tailFrames": info["tail"], "handleFrames": info["handle"],
                            "bodyFrames": end - start - info["head"] - info["tail"], "totalFrames": end - start,
