@@ -701,7 +701,8 @@ def main(resolve, fusion, bmd):
         try:
             gather()
             os.makedirs(PROJECTS, exist_ok=True)
-            chosen = fusion.RequestFile(PROJECTS)
+            chosen = fusion.RequestFile(PROJECTS, "", {"FReqS_Title": "Pick the XML from Premiere",
+                                                       "FReqS_Filter": "XML files (*.xml)|*.xml"})
             if chosen:
                 import_xml(resolve, cfg, log, str(chosen))
                 show_defaults()
