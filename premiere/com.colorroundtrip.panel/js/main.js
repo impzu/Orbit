@@ -1,8 +1,11 @@
 (function () {
-  var fs = require('fs'), path = require('path'), os = require('os');
-  var CONFIG = path.join(os.homedir(), '.color_roundtrip_premiere.json');
-  var cfg = { buffer: '1.0', exchange: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff' };
-  try { var saved = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); for (var k in saved) cfg[k] = saved[k]; } catch (e) {}
+  var fs = require('fs'), path = require('path');
+  var cfg = window.OrbitPaths.loadConfig({ buffer: '1.0', exchange: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff' });
+  // The folders of whichever project is open right now.
+  async function projectFolders() {
+    var res = await host('crtProject');
+    return window.OrbitPaths.folders(cfg, res.name);
+  }
   var $ = function (id) { return document.getElementById(id); };
   Object.keys(cfg).forEach(function (k) { $(k).value = cfg[k]; });
   function log(s, kind) {
@@ -45,7 +48,7 @@
   function pick(hex) {
     theme(hex);
     cfg.theme = hex;
-    fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
+    window.OrbitPaths.saveConfig(cfg);
   }
   function strip() {
     var b = parseFloat($('buffer').value);
@@ -54,7 +57,7 @@
   function save() {
     Object.keys(cfg).forEach(function (k) { cfg[k] = $(k).value.trim(); });
     if (isNaN(parseFloat(cfg.buffer))) throw new Error('Buffer must be a number.');
-    fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
+    window.OrbitPaths.saveConfig(cfg);
   }
 
   // Call a function in host.jsx. Arguments and results travel as JSON.
@@ -73,9 +76,10 @@
   function stem(c) { return c.compound ? c.name.replace(/[<>:"\/\\|?*]/g, '_') : path.parse(c.path).name; }
 
   async function exportXml() {
-    if (!cfg.exchange) throw new Error('Set the exchange folder in Settings.');
-    fs.mkdirSync(cfg.exchange, { recursive: true });
-    var raw = path.join(cfg.exchange, '_premiere_raw.xml');
+    var dirs = await projectFolders();
+    fs.mkdirSync(dirs.xml, { recursive: true });
+    fs.mkdirSync(dirs.graded, { recursive: true });
+    var raw = path.join(dirs.xml, '_premiere_raw.xml');
     var res = await host('crtExport', { xml: raw });
     var seen = {}, total = {};
     res.clips.forEach(function (c) { var s = stem(c); total[s] = (total[s] || 0) + 1; });
@@ -90,7 +94,7 @@
     });
     var keep = res.clips.map(function (c) { return { track: c.track, startFrame: Math.round(c.start * res.fps), disabled: c.disabled }; });
     var xml = window.cleanXml(fs.readFileSync(raw, 'utf8'), keep, DOMParser, XMLSerializer);
-    var out = path.join(cfg.exchange, res.timeline.replace(/[<>:"\/\\|?*]/g, '_') + '_for_resolve.xml');
+    var out = path.join(dirs.xml, res.timeline.replace(/[<>:"\/\\|?*]/g, '_') + '_for_resolve.xml');
     var doc = new DOMParser().parseFromString(xml, 'text/xml'), video = doc.getElementsByTagName('video');
     var sequenceVideo = Array.prototype.filter.call(video, function (v) { return v.parentNode.nodeName === 'media' && v.parentNode.parentNode.nodeName === 'sequence'; })[0];
     var kept = 0;
@@ -99,7 +103,7 @@
     });
     if (kept !== res.clips.length) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + res.clips.length + '. Nothing was exported.');
     fs.writeFileSync(out, xml);
-    fs.writeFileSync(path.join(cfg.exchange, 'roundtrip.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips }, null, 2));
+    fs.writeFileSync(path.join(dirs.xml, 'roundtrip.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips }, null, 2));
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
     var offCount = res.clips.filter(function (c) { return c.disabled; }).length;
     if (offCount) log(offCount + ' of these are disabled. Grade them too; they come back disabled.');
@@ -107,8 +111,10 @@
   }
 
   async function importColor(mode) {
-    var graded = cfg.graded || path.join(cfg.exchange, 'GRADED');
-    var manifest = JSON.parse(fs.readFileSync(path.join(cfg.exchange, 'roundtrip.json'), 'utf8'));
+    var dirs = await projectFolders(), graded = dirs.graded, list_file = path.join(dirs.xml, 'roundtrip.json');
+    if (!fs.existsSync(list_file)) throw new Error('Nothing has been exported from this project yet. Looked in ' + dirs.xml);
+    if (!fs.existsSync(graded)) throw new Error('No graded folder yet. Export from Resolve first. Looked for ' + graded);
+    var manifest = JSON.parse(fs.readFileSync(list_file, 'utf8'));
     var list = await host('crtPrepare', { mode: mode });
     var jobs = [], used = {}, half = 0.5 / manifest.fps;
     list.clips.forEach(function (c) {
@@ -149,10 +155,11 @@
   $('importSelected').onclick = function () { run(function () { return importColor('selected'); }); };
   $('save').onclick = function () { run(function () { log('Settings saved.', 'ok'); }); };
   $('openFolder').onclick = function () {
-    run(function () {
-      if (!cfg.exchange || !fs.existsSync(cfg.exchange)) throw new Error('Set an exchange folder that exists in Settings.');
+    run(async function () {
+      var dir = (await projectFolders()).xml;
+      fs.mkdirSync(dir, { recursive: true });
       var opener = process.platform === 'win32' ? 'explorer' : 'open';
-      require('child_process').spawn(opener, [path.normalize(cfg.exchange)], { detached: true });
+      require('child_process').spawn(opener, [path.normalize(dir)], { detached: true });
     });
   };
   $('testFfmpeg').onclick = function () {

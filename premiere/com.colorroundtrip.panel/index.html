@@ -57,8 +57,8 @@ progress:not([value]),progress[value="0"]{visibility:hidden}
   <label for="buffer">Buffer in seconds (match the Resolve panel)</label><input id="buffer" inputmode="decimal">
   <div class="strip" aria-hidden="true"><span class="handle"></span><span class="body">your clip</span><span class="handle"></span></div>
   <p id="stripNote"></p>
-  <label for="exchange">Exchange folder (XML and clip list)</label><div class="row"><input id="exchange"><button class="btn browse" data-for="exchange">Browse</button></div>
-  <label for="graded">Graded footage folder (blank uses GRADED inside the exchange folder)</label><div class="row"><input id="graded"><button class="btn browse" data-for="graded">Browse</button></div>
+  <label for="exchange">XML folder (blank uses this project's folder in AppData)</label><div class="row"><input id="exchange"><button class="btn browse" data-for="exchange">Browse</button></div>
+  <label for="graded">Graded footage folder (blank uses this project's folder in AppData)</label><div class="row"><input id="graded"><button class="btn browse" data-for="graded">Browse</button></div>
   <label for="ffmpeg">ffmpeg</label><div class="row"><input id="ffmpeg"><button class="btn" id="testFfmpeg">Test</button></div>
   <label for="bin">Bin for nests</label><input id="bin">
   <label for="theme" id="themeLabel">Theme color</label>
@@ -69,5 +69,5 @@ progress:not([value]),progress[value="0"]{visibility:hidden}
 </section>
 <progress id="progress" max="1" value="0"></progress>
 <div id="log" role="log" aria-live="polite"></div>
-<script src="js/xmlclean.js"></script><script src="js/handles.js"></script><script src="js/main.js"></script>
+<script src="js/xmlclean.js"></script><script src="js/handles.js"></script><script src="js/paths.js"></script><script src="js/main.js"></script>
 </body></html>

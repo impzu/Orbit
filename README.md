@@ -14,7 +14,9 @@ Needs: Windows, Premiere 26, DaVinci Resolve **Studio 21.2 or newer**, Python 3 
 - Resolve: Workspace > Scripts > Utility > Orbit.
 
 ## Settings
-Both panels: same **exchange folder** and same **buffer**. In Premiere, if ffmpeg is not found, enter its full path.
+Saved in `%APPDATA%\Orbit` as `orbit_premiere.json` and `orbit_resolve.json`.
+With the folder boxes blank, files go to `%APPDATA%\Orbit\projects\<Premiere project>\xml` and `\graded`.
+Both panels need the same **buffer**. In Premiere, if ffmpeg is not found, enter its full path.
 
 ## Use
 1. Premiere: Export timeline XML.

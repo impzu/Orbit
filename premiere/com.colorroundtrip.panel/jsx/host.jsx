@@ -81,6 +81,10 @@ function crtExport(a) {
   });
 }
 
+function crtProject(a) {
+  return crtRun(a, function () { return { name: app.project.name }; });
+}
+
 function crtPrepare(a) {
   return crtRun(a, function (args) {
     var seq = crtSeq(), chosen = [];

@@ -3,7 +3,10 @@ Run from Workspace > Scripts > Utility > Orbit.
 """
 import datetime, json, os, re, time
 
-CONFIG = os.path.join(os.path.expanduser("~"), ".color_roundtrip_resolve.json")
+HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"), "Orbit")
+PROJECTS = os.path.join(HOME, "projects")
+CONFIG = os.path.join(HOME, "orbit_resolve.json")
+OLD_CONFIG = os.path.join(os.path.expanduser("~"), ".color_roundtrip_resolve.json")
 MARK = "crt:"  # prefix of the marker data that identifies a relayered clip
 DEFAULTS = {"buffer": "1.0", "exchange": "", "export": "",
             "template": "COLOR_{name}_v{version}", "preset": "Original", "theme": "#7b8cff"}
@@ -12,6 +15,10 @@ PRESETS = ["Original", "QuickTime/H.264", "ProRes 422 HQ"]
 
 
 def load_config():
+    # Move settings saved under the old file name, once.
+    if not os.path.isfile(CONFIG) and os.path.isfile(OLD_CONFIG):
+        os.makedirs(HOME, exist_ok=True)
+        os.replace(OLD_CONFIG, CONFIG)
     try:
         with open(CONFIG, encoding="utf-8") as f:
             return dict(DEFAULTS, **json.load(f))
@@ -20,16 +27,47 @@ def load_config():
 
 
 def save_config(cfg):
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
     with open(CONFIG, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
 
 
-def read_manifest(cfg):
-    path = os.path.join(cfg["exchange"], "roundtrip.json")
-    if not os.path.isfile(path):
-        raise RuntimeError("No roundtrip.json in the exchange folder. Run Export in Premiere first.")
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+def load_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def find_manifest(cfg, timeline_name):
+    """The clip list Premiere wrote for this timeline. Resolve's project name may differ, so match the timeline."""
+    if cfg["exchange"]:
+        found = [os.path.join(cfg["exchange"], "roundtrip.json")]
+    else:
+        found = []
+        if os.path.isdir(PROJECTS):
+            found = [os.path.join(PROJECTS, p, "xml", "roundtrip.json") for p in os.listdir(PROJECTS)]
+    found = [p for p in found if os.path.isfile(p)]
+    if not found:
+        raise RuntimeError("No roundtrip.json found. Run Export in Premiere first.")
+    wanted = re.sub(r"_relayered_\d{6}$", "", timeline_name)
+    same = [p for p in found if load_json(p).get("timeline") == wanted]
+    return max(same or found, key=os.path.getmtime)
+
+
+def read_manifest(path):
+    data = load_json(path)
+    if not data:
+        raise RuntimeError("Cannot read %s. Export from Premiere again." % path)
+    return data
+
+
+def graded_folder(cfg, manifest_path):
+    custom = cfg["export"] or cfg["exchange"]
+    if custom:
+        return os.path.join(custom, "GRADED")
+    return os.path.join(os.path.dirname(os.path.dirname(manifest_path)), "graded")
 
 
 def timeline_fps(tl):
@@ -139,7 +177,9 @@ def relayer(resolve, cfg, log):
     if any(clip_id(it) for _, it in items(source, "video")):
         raise RuntimeError("This timeline is already relayered.")
 
-    manifest = read_manifest(cfg)
+    manifest_path = find_manifest(cfg, source.GetName())
+    manifest = read_manifest(manifest_path)
+    log("Using %s" % manifest_path)
     fps = timeline_fps(source)
     h = int(round(float(cfg["buffer"]) * fps))
     tl = source.DuplicateTimeline("%s_relayered_%s" % (source.GetName(), datetime.datetime.now().strftime("%H%M%S")))
@@ -198,7 +238,7 @@ def relayer(resolve, cfg, log):
         for a in audio:
             extend(a, "left", head)
             extend(a, "right", tail)
-        data = {"id": c["id"], "head": head, "tail": tail, "handle": h, "audio": [a.GetUniqueId() for a in audio]}
+        data = {"id": c["id"], "head": head, "tail": tail, "handle": h, "audio": [a.GetUniqueId() for a in audio], "manifest": manifest_path}
         off = c.get("disabled", "")
         if "V" in off:
             it.SetClipEnabled(False)
@@ -308,9 +348,13 @@ def export_clips(resolve, cfg, log):
     tl = project.GetCurrentTimeline()
     if not tl:
         raise RuntimeError("Open the relayered timeline first.")
-    manifest = read_manifest(cfg)
+    # Each relayered clip remembers which clip list it came from.
+    marks = [clip_id(it) for _, it in items(tl, "video")]
+    manifest_path = next((m["manifest"] for m in marks if m and os.path.isfile(m.get("manifest", ""))), None)
+    manifest_path = manifest_path or find_manifest(cfg, tl.GetName())
+    manifest = read_manifest(manifest_path)
     by_id = {c["id"]: c for c in manifest["clips"]}
-    folder = os.path.join(cfg["export"] or cfg["exchange"], "GRADED")
+    folder = graded_folder(cfg, manifest_path)
     os.makedirs(folder, exist_ok=True)
     fps = timeline_fps(tl)
 
@@ -474,9 +518,9 @@ def main(resolve, fusion, bmd):
                     button("export", "Export graded clips")]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Buffer (seconds)", field("buffer")),
-                    row("Exchange folder", field("exchange"), button("browseExchange", "Browse")),
+                    row("XML folder", field("exchange"), button("browseExchange", "Browse")),
                     row("Export folder", field("export"), button("browseExport", "Browse")),
-                    text("Leave the export folder blank to use the exchange folder."),
+                    text("Leave both folders blank to use %APPDATA%\\Orbit\\projects."),
                     row("File name", field("template")),
                     text("You can use {name} {version} {timeline} {date}"),
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
