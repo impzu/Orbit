@@ -10,6 +10,7 @@ MARK = "orbit:"  # prefix of the marker data that identifies a relayered clip
 DEFAULTS = {"version": 2, "buffer": "1.0", "video": "", "imports": {},
             "template": "COLOR_{name}_v{version}", "preset": "Original", "theme": "#7b8cff"}
 RAW = ("braw", "r3d", "ari", "arx", "crm", "nev")
+STILLS = ("png", "jpg", "jpeg", "gif", "tif", "tiff", "psd", "bmp", "webp", "heic")
 PRESETS = ["Original", "QuickTime/H.264", "ProRes 422 HQ"]
 
 
@@ -477,6 +478,42 @@ def effective_preset(preset, mpi):
     return preset
 
 
+def apply_settings(project, tl, needed, size, audio, video, name, log):
+    """Set the render settings in groups, so one refused value does not lose the whole clip.
+
+    Resolve only answers True or False, so grouping is also how we learn which value it refused."""
+    put = project.SetRenderSettings
+    if not put(needed):
+        raise RuntimeError("Resolve rejected the basic render settings: %s" % needed)
+
+    if size:
+        width, height = size
+        even = (width + width % 2, height + height % 2)
+        if not (put({"FormatWidth": width, "FormatHeight": height})
+                or put({"FormatWidth": even[0], "FormatHeight": even[1]})):
+            # Set the timeline size outright, or the previous clip's size would carry over.
+            try:
+                full = {"FormatWidth": int(tl.GetSetting("timelineResolutionWidth")),
+                        "FormatHeight": int(tl.GetSetting("timelineResolutionHeight"))}
+                put(full)
+            except (TypeError, ValueError):
+                pass
+            log("CHECK SIZE: %s could not render at %dx%d, so it used the timeline size." % (name, width, height))
+
+    if audio and not put(audio):
+        refused = [key for key, value in audio.items() if not put({key: value})]
+        if "AudioBitDepth" in refused and put({"AudioBitDepth": 24}):
+            refused.remove("AudioBitDepth")
+            log("CHECK AUDIO: %s exported at 24-bit, because Resolve refused 32-bit." % name)
+        if refused:
+            log("CHECK AUDIO: %s - Resolve refused %s." % (name, ", ".join(refused)))
+
+    for key, value in video.items():
+        if put({key: value}) or (key == "VideoQuality" and value != "Best" and put({key: "Best"})):
+            continue
+        log("Note: %s - Resolve refused %s=%s and used its own setting." % (name, key, value))
+
+
 def export_clips(resolve, cfg, log):
     project = resolve.GetProjectManager().GetCurrentProject()
     tl = project.GetCurrentTimeline()
@@ -498,6 +535,11 @@ def export_clips(resolve, cfg, log):
     jobs = [j for j in jobs if j[2] and j[2]["id"] in by_id]
     if not jobs:
         raise RuntimeError("No relayered clips found. Run Relayer first.")
+    stills = [j for j in jobs if base(by_id[j[2]["id"]]["path"]).rsplit(".", 1)[-1] in STILLS]
+    if stills:
+        log("Still images are not rendered, so Premiere keeps your originals: %s"
+            % ", ".join(by_id[j[2]["id"]]["label"] for j in stills))
+        jobs = [j for j in jobs if j not in stills]
 
     # Check every clip can be encoded before rendering any of them.
     presets = [effective_preset(cfg["preset"], source_of(it)) for _, it, _ in jobs]
@@ -515,78 +557,97 @@ def export_clips(resolve, cfg, log):
     project.SetCurrentRenderMode(1)  # single clip
     done = 0
     rendered, notes, switched = [], {}, []
+    failed, failed_in_row = [], 0
     try:
         for (track, it, info), (fmt, codec, ext), preset in zip(jobs, formats, presets):
-            clip = by_id[info["id"]]
-            start, end = int(it.GetStart()), int(it.GetEnd())
-            mine = [(t, a) for t, a in audios if a.GetUniqueId() in info.get("audio", [])]
-            audio_tracks = {t for t, a in mine}
-            # Disabled clips are switched on just for their own render.
-            for part in [it] + [a for _, a in mine]:
-                if not part.GetClipEnabled():
-                    switched.append(part)
-                    part.SetClipEnabled(True)
-            for i in range(1, counts["video"] + 1):
-                tl.SetTrackEnable("video", i, i == track)
-            for i in range(1, counts["audio"] + 1):
-                tl.SetTrackEnable("audio", i, i in audio_tracks)
-            version = next_version(folder, info["id"])
-            name = file_name(cfg["template"], clip["label"], version, manifest.get("timeline", ""))
-            if os.path.exists(os.path.join(folder, name + "." + ext)):
-                raise RuntimeError("%s.%s already exists. Keep {name} and {version} in the naming template." % (name, ext))
+            target = None
+            try:
+                clip = by_id[info["id"]]
+                start, end = int(it.GetStart()), int(it.GetEnd())
+                mine = [(t, a) for t, a in audios if a.GetUniqueId() in info.get("audio", [])]
+                audio_tracks = {t for t, a in mine}
+                # Disabled clips are switched on just for their own render.
+                for part in [it] + [a for _, a in mine]:
+                    if not part.GetClipEnabled():
+                        switched.append(part)
+                        part.SetClipEnabled(True)
+                for i in range(1, counts["video"] + 1):
+                    tl.SetTrackEnable("video", i, i == track)
+                for i in range(1, counts["audio"] + 1):
+                    tl.SetTrackEnable("audio", i, i in audio_tracks)
+                version = next_version(folder, info["id"])
+                name = file_name(cfg["template"], clip["label"], version, manifest.get("timeline", ""))
+                if os.path.exists(os.path.join(folder, name + "." + ext)):
+                    raise RuntimeError("%s.%s already exists. Keep {name} and {version} in the naming template." % (name, ext))
 
-            mpi = source_of(it)
-            if not project.SetCurrentRenderFormatAndCodec(fmt, codec):
-                raise RuntimeError("Resolve rejected format %s / %s." % (fmt, codec))
-            settings = {"SelectAllFrames": False, "MarkIn": start, "MarkOut": end - 1,
-                        "TargetDir": folder, "CustomName": name, "ExportVideo": True, "ExportAudio": bool(audio_tracks)}
-            res = re.match(r"(\d+)\s*x\s*(\d+)", str(mpi.GetClipProperty("Resolution")))
-            if res:
-                settings["FormatWidth"], settings["FormatHeight"] = int(res.group(1)), int(res.group(2))
-            if audio_tracks:
-                rate = re.sub(r"[^\d]", "", str(mpi.GetClipProperty("Sample Rate")))
-                settings.update({"AudioCodec": "lpcm", "AudioBitDepth": 32,
-                                 "AudioSampleRate": int(rate) if rate else 48000})
-            if preset == "Original":
-                kbps = re.sub(r"[^\d]", "", str(mpi.GetClipProperty("Bit Rate") or ""))
-                settings["VideoQuality"] = int(kbps) if kbps and ("264" in codec or "265" in codec) else "Best"
-                if "10" in str(mpi.GetClipProperty("Bit Depth")) and "265" in codec:
-                    settings["EncodingProfile"] = "Main10"
-            else:
-                settings["VideoQuality"] = "Best"
-            if not project.SetRenderSettings(settings):
-                raise RuntimeError("Resolve rejected the render settings for %s." % name)
-            job = project.AddRenderJob()
-            if not job or not project.StartRendering([job], False):
-                raise RuntimeError("Could not start the render for %s." % name)
-            log("Rendering %s ..." % name)
-            while project.IsRenderingInProgress():
-                time.sleep(0.5)
-            status = project.GetRenderJobStatus(job) or {}
-            if status.get("JobStatus") != "Complete":
-                raise RuntimeError("Render failed for %s: %s" % (name, status.get("Error", status.get("JobStatus"))))
-            if not os.path.isfile(os.path.join(folder, name + "." + ext)):
-                raise RuntimeError("Resolve reported success but %s.%s is not in the GRADED folder." % (name, ext))
-            sidecar = {"id": info["id"], "version": version, "file": name + "." + ext, "fps": fps,
-                       "headFrames": info["head"], "tailFrames": info["tail"], "handleFrames": info["handle"],
-                       "bodyFrames": end - start - info["head"] - info["tail"], "totalFrames": end - start,
-                       "source": clip["path"], "sourceStartFrame": it.GetSourceStartFrame(),
-                       "sourceEndFrame": it.GetSourceEndFrame(), "hasAudio": bool(audio_tracks), "disabled": clip.get("disabled", "")}
-            with open(os.path.join(folder, name + ".orbit.json"), "w", encoding="utf-8") as f:
-                json.dump(sidecar, f, indent=2)
-            done += 1
-            if clip.get("disabled"):
-                notes[base(name + "." + ext)] = "disabled(%s)" % clip["disabled"]
-            while switched:
-                switched.pop().SetClipEnabled(False)
-            rendered.append(os.path.join(folder, name + "." + ext))
+                mpi = source_of(it)
+                if not project.SetCurrentRenderFormatAndCodec(fmt, codec):
+                    raise RuntimeError("Resolve rejected format %s / %s." % (fmt, codec))
+                target = os.path.join(folder, name + "." + ext)
+                needed = {"SelectAllFrames": False, "MarkIn": start, "MarkOut": end - 1,
+                          "TargetDir": folder, "CustomName": name, "ExportVideo": True, "ExportAudio": bool(audio_tracks)}
+                res = re.match(r"(\d+)\s*x\s*(\d+)", str(mpi.GetClipProperty("Resolution")))
+                size = (int(res.group(1)), int(res.group(2))) if res else None
+                sound, picture = {}, {}
+                if audio_tracks:
+                    rate = re.sub(r"[^\d]", "", str(mpi.GetClipProperty("Sample Rate")))
+                    sound = {"AudioCodec": "lpcm", "AudioBitDepth": 32,
+                             "AudioSampleRate": int(rate) if rate else 48000}
+                if preset == "Original":
+                    kbps = re.sub(r"[^\d]", "", str(mpi.GetClipProperty("Bit Rate") or ""))
+                    picture["VideoQuality"] = int(kbps) if kbps and ("264" in codec or "265" in codec) else "Best"
+                    if "10" in str(mpi.GetClipProperty("Bit Depth")) and "265" in codec:
+                        picture["EncodingProfile"] = "Main10"
+                else:
+                    picture["VideoQuality"] = "Best"
+                apply_settings(project, tl, needed, size, sound, picture, name, log)
+                job = project.AddRenderJob()
+                if not job or not project.StartRendering([job], False):
+                    raise RuntimeError("Could not start the render for %s." % name)
+                log("Rendering %s ..." % name)
+                while project.IsRenderingInProgress():
+                    time.sleep(0.5)
+                status = project.GetRenderJobStatus(job) or {}
+                if status.get("JobStatus") != "Complete":
+                    raise RuntimeError("Render failed for %s: %s" % (name, status.get("Error", status.get("JobStatus"))))
+                if not os.path.isfile(os.path.join(folder, name + "." + ext)):
+                    raise RuntimeError("Resolve reported success but %s.%s is not in the GRADED folder." % (name, ext))
+                sidecar = {"id": info["id"], "version": version, "file": name + "." + ext, "fps": fps,
+                           "headFrames": info["head"], "tailFrames": info["tail"], "handleFrames": info["handle"],
+                           "bodyFrames": end - start - info["head"] - info["tail"], "totalFrames": end - start,
+                           "source": clip["path"], "sourceStartFrame": it.GetSourceStartFrame(),
+                           "sourceEndFrame": it.GetSourceEndFrame(), "hasAudio": bool(audio_tracks), "disabled": clip.get("disabled", "")}
+                with open(os.path.join(folder, name + ".orbit.json"), "w", encoding="utf-8") as f:
+                    json.dump(sidecar, f, indent=2)
+                done += 1
+                if clip.get("disabled"):
+                    notes[base(name + "." + ext)] = "disabled(%s)" % clip["disabled"]
+                while switched:
+                    switched.pop().SetClipEnabled(False)
+                rendered.append(os.path.join(folder, name + "." + ext))
+                failed_in_row = 0
+            except RuntimeError as exc:
+                while switched:
+                    switched.pop().SetClipEnabled(False)
+                if target and os.path.isfile(target):
+                    os.remove(target)  # a half-made render would block the next try
+                label = by_id[info["id"]]["label"]
+                failed.append(label)
+                failed_in_row += 1
+                log("FAILED: %s - %s" % (label, exc))
+                if failed_in_row >= 3:
+                    log("Stopping: three clips in a row failed.")
+                    break
     finally:
         while switched:
             switched.pop().SetClipEnabled(False)
         for (kind, i), state in enabled.items():
             tl.SetTrackEnable(kind, i, state)
-    show_in_media_pool(project, rendered, notes, log)
+    if rendered:
+        show_in_media_pool(project, rendered, notes, log)
     log("Done. %d clips exported to %s" % (done, folder))
+    if failed:
+        log("NOT EXPORTED (%d): %s" % (len(failed), ", ".join(failed)))
 
 
 THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), ("Orange", "#ff8a5b"),

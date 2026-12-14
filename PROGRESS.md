@@ -22,7 +22,9 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 - [x] Black video goes into the XML as a generated black file
 - [x] Resolve: Import XML button; XML folder setting removed; theme colors the buttons
 - [x] Relayer only uses another track when handles would collide; export no longer stops on unlinked clips; log saved to orbit_log.txt
-- [ ] User to confirm Relayer and Export in real Resolve
+- [x] User confirmed Import XML and Relayer in real Resolve
+- [x] Export: skips stills, sets render settings in groups, carries on past a failed clip
+- [ ] User to confirm Export in real Resolve
 - [ ] Speed changes are lost by scripted XML import (offer: write OTIO for Resolve instead)
 
 ## Not yet confirmed in the real apps
