@@ -12,7 +12,8 @@
     $('log').appendChild(line);
     $('log').scrollTop = $('log').scrollHeight;
   }
-  var SWATCHES = ['#7b8cff', '#4cc2ff', '#3fd0a4', '#9bd65b', '#f2c14e', '#ff8a5b', '#ff6b8a', '#c18cff', '#e5383b'];
+  // Default first, then pink and red around the color wheel to purple.
+  var SWATCHES = ['#7b8cff', '#ff6b8a', '#e5383b', '#ff8a5b', '#f2c14e', '#9bd65b', '#3fd0a4', '#4cc2ff', '#c18cff'];
   function rgb(hex) { return [1, 3, 5].map(function (i) { return parseInt(hex.substr(i, 2), 16); }); }
   function hueColor(h) {  // saturation 80%, lightness 68%
     function ch(n) {
@@ -170,7 +171,7 @@
   $('buffer').oninput = strip;
   SWATCHES.forEach(function (hex) {
     var b = document.createElement('button');
-    b.className = 'swatch';
+    b.className = hex === SWATCHES[0] ? 'swatch default' : 'swatch';
     b.title = hex;
     b.setAttribute('aria-label', 'Theme ' + hex);
     b.style.background = hex;

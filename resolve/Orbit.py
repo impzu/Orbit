@@ -407,8 +407,8 @@ def export_clips(resolve, cfg, log):
     log("Done. %d clips exported to %s" % (done, folder))
 
 
-THEMES = [("Violet", "#7b8cff"), ("Blue", "#4cc2ff"), ("Teal", "#3fd0a4"), ("Green", "#9bd65b"),
-          ("Gold", "#f2c14e"), ("Orange", "#ff8a5b"), ("Pink", "#ff6b8a"), ("Purple", "#c18cff"), ("Blood red", "#e5383b")]
+THEMES = [("Violet (default)", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), ("Orange", "#ff8a5b"),
+          ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
 def style_for(accent):
