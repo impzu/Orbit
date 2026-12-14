@@ -34,32 +34,40 @@
     });
   }
 
+  // Name a clip's graded files after its media file, or after the clip itself for nests and multicam.
+  function stem(c) { return c.compound ? c.name.replace(/[<>:"\/\\|?*]/g, '_') : path.parse(c.path).name; }
+
   async function exportXml() {
     if (!cfg.exchange) throw new Error('Set the exchange folder in Settings.');
     fs.mkdirSync(cfg.exchange, { recursive: true });
     var raw = path.join(cfg.exchange, '_premiere_raw.xml');
     var res = await host('crtExport', { xml: raw });
     var seen = {}, total = {};
-    res.clips.forEach(function (c) { var s = path.parse(c.path).name; total[s] = (total[s] || 0) + 1; });
+    res.clips.forEach(function (c) { var s = stem(c); total[s] = (total[s] || 0) + 1; });
     var stamp = Date.now().toString(36);
     res.clips.forEach(function (c, i) {
-      var s = path.parse(c.path).name;
+      var s = stem(c);
       seen[s] = (seen[s] || 0) + 1;
       c.label = total[s] > 1 ? s + '_' + String(seen[s]).padStart(2, '0') : s;
       // Keep the id (and so the version history) when the same source range is exported again.
       c.id = c.path + '|' + c.srcIn.toFixed(3) + '|' + c.srcOut.toFixed(3) + '|' + c.speed;
       if (res.clips.slice(0, i).some(function (p) { return p.id === c.id; })) c.id += '|' + stamp + i;
     });
-    var keep = res.clips.map(function (c) { return { track: c.track, startFrame: Math.round(c.start * res.fps) }; });
+    var keep = res.clips.map(function (c) { return { track: c.track, startFrame: Math.round(c.start * res.fps), disabled: c.disabled }; });
     var xml = window.cleanXml(fs.readFileSync(raw, 'utf8'), keep, DOMParser, XMLSerializer);
     var out = path.join(cfg.exchange, res.timeline.replace(/[<>:"\/\\|?*]/g, '_') + '_for_resolve.xml');
     var doc = new DOMParser().parseFromString(xml, 'text/xml'), video = doc.getElementsByTagName('video');
     var sequenceVideo = Array.prototype.filter.call(video, function (v) { return v.parentNode.nodeName === 'media' && v.parentNode.parentNode.nodeName === 'sequence'; })[0];
-    var kept = sequenceVideo ? sequenceVideo.getElementsByTagName('clipitem').length : 0;
+    var kept = 0;
+    Array.prototype.forEach.call(sequenceVideo ? sequenceVideo.childNodes : [], function (track) {
+      Array.prototype.forEach.call(track.childNodes, function (c) { if (c.nodeName === 'clipitem') kept++; });
+    });
     if (kept !== res.clips.length) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + res.clips.length + '. Nothing was exported.');
     fs.writeFileSync(out, xml);
     fs.writeFileSync(path.join(cfg.exchange, 'roundtrip.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips }, null, 2));
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
+    var offCount = res.clips.filter(function (c) { return c.disabled; }).length;
+    if (offCount) log(offCount + ' of these are disabled. Grade them too; they come back disabled.');
     log('Exported ' + res.clips.length + ' clips.\nImport this into Resolve: ' + out, 'ok');
   }
 
@@ -79,7 +87,7 @@
       if (!data) return log('Skipped (no graded file yet): ' + cands[0].label, 'warn');
       log('Preparing ' + data.file);
       var built = window.Handles.buildPieces(cfg, graded, data, parseFloat(cfg.buffer));
-      jobs.push({ track: c.track, start: c.start, label: cands[0].label, color: built.color, colorAt: built.colorAt, pieces: built.pieces, body: built.body });
+      jobs.push({ track: c.track, start: c.start, label: cands[0].label, color: built.color, colorAt: built.colorAt, pieces: built.pieces, body: built.body, disabled: data.disabled || '' });
     });
     var done = 0;
     for (var i = 0; i < jobs.length; i++) {

@@ -7,6 +7,7 @@ CONFIG = os.path.join(os.path.expanduser("~"), ".color_roundtrip_resolve.json")
 MARK = "crt:"  # prefix of the marker data that identifies a relayered clip
 DEFAULTS = {"buffer": "1.0", "exchange": "", "export": "",
             "template": "COLOR_{name}_v{version}", "preset": "Original"}
+RAW = ("braw", "r3d", "ari", "arx", "crm", "nev")
 PRESETS = ["Original", "QuickTime/H.264", "ProRes 422 HQ"]
 
 
@@ -54,6 +55,25 @@ def base(path):
     return re.split(r"[\\/]", path or "")[-1].lower()
 
 
+def item_key(item):
+    """File name, or the clip name for nests and multicam (which have no file)."""
+    return base(media_path(item)) or item.GetName().lower()
+
+
+def pair_audio(videos, audios):
+    """Give each audio item to exactly one video item with the same source and start."""
+    groups, partners = {}, {}
+    for _, v in videos:
+        groups.setdefault((item_key(v), v.GetStart()), []).append(v)
+    for (key, start), vids in groups.items():
+        same = [a for _, a in audios if item_key(a) == key and a.GetStart() == start]
+        size = len(same) // len(vids)
+        for n, v in enumerate(vids):
+            end = len(same) if n == len(vids) - 1 else (n + 1) * size
+            partners[v.GetUniqueId()] = same[n * size:end]
+    return partners
+
+
 def clip_id(item):
     for m in (item.GetMarkers() or {}).values():
         data = m.get("customData", "")
@@ -63,11 +83,12 @@ def clip_id(item):
 
 
 def match_clip(manifest, item, start_frame, track, fps, used):
-    name = base(media_path(item))
+    name = item_key(item)
     t = (item.GetStart() - start_frame) / fps
     best = None
     for c in manifest["clips"]:
-        if c["id"] in used or base(c["path"]) != name or abs(c["start"] - t) > 1.5 / fps:
+        wanted = c["name"].lower() if c.get("compound") else base(c["path"])
+        if c["id"] in used or wanted != name or abs(c["start"] - t) > 1.5 / fps:
             continue
         if best is None or abs(c["track"] - track) < abs(best["track"] - track):
             best = c
@@ -139,10 +160,7 @@ def relayer(resolve, cfg, log):
     if not matched:
         raise RuntimeError("No clips matched roundtrip.json. Is this the XML from the latest Premiere export?")
 
-    partners = {}
-    for it, c in matched:
-        partners[c["id"]] = [a for _, a in audios
-                             if base(media_path(a)) == base(media_path(it)) and a.GetStart() == it.GetStart()]
+    partners = pair_audio(videos, audios)
 
     def move(item, kind, lane_track):
         new_start = item.GetStart() + h  # shift everything right so the first clip has room
@@ -176,10 +194,19 @@ def relayer(resolve, cfg, log):
     short = []
     for it, c in matched:
         head, tail = extend(it, "left", h), extend(it, "right", h)
-        for a in partners[c["id"]]:
+        audio = partners[it.GetUniqueId()]
+        for a in audio:
             extend(a, "left", head)
             extend(a, "right", tail)
-        data = {"id": c["id"], "head": head, "tail": tail, "handle": h}
+        data = {"id": c["id"], "head": head, "tail": tail, "handle": h, "audio": [a.GetUniqueId() for a in audio]}
+        off = c.get("disabled", "")
+        if "V" in off:
+            it.SetClipEnabled(False)
+        if "A" in off:
+            for a in audio:
+                a.SetClipEnabled(False)
+        if off:
+            log("disabled(%s): %s - grade it anyway" % (off, c["label"]))
         it.AddMarker(float(it.GetLeftOffset() + head), "Blue", "roundtrip", c["label"], 1.0, MARK + json.dumps(data))
         if head < h or tail < h:
             short.append("%s: missing %d head / %d tail frames" % (c["label"], h - head, h - tail))
@@ -253,14 +280,27 @@ def pick_format(project, preset, mpi):
     return fmt, codec, out
 
 
-def show_in_media_pool(project, paths, log):
+def show_in_media_pool(project, paths, notes, log):
     """Import the renders into a GRADED bin so the results are visible in Resolve."""
     pool = project.GetMediaPool()
     root, previous = pool.GetRootFolder(), pool.GetCurrentFolder()
     target = next((f for f in root.GetSubFolderList() if f.GetName() == "GRADED"), None) or pool.AddSubFolder(root, "GRADED")
-    if not (target and pool.SetCurrentFolder(target) and pool.ImportMedia(paths)):
+    added = pool.ImportMedia(paths) if target and pool.SetCurrentFolder(target) else None
+    if not added:
         log("The files are exported, but could not be added to the media pool.")
+    for item in added or []:
+        note = notes.get(base(item.GetClipProperty("File Path")))
+        if note:
+            item.SetMetadata({"Comments": note})
     pool.SetCurrentFolder(previous)
+
+
+def effective_preset(preset, mpi):
+    """Raw footage and nests cannot be re-encoded as their own format."""
+    path = mpi.GetClipProperty("File Path")
+    if preset == "Original" and (not path or path.lower().rsplit(".", 1)[-1] in RAW):
+        return "ProRes 422 HQ"
+    return preset
 
 
 def export_clips(resolve, cfg, log):
@@ -282,20 +322,28 @@ def export_clips(resolve, cfg, log):
         raise RuntimeError("No relayered clips found. Run Relayer first.")
 
     # Check every clip can be encoded before rendering any of them.
-    formats = [pick_format(project, cfg["preset"], it.GetMediaPoolItem()) for _, it, _ in jobs]
+    presets = [effective_preset(cfg["preset"], it.GetMediaPoolItem()) for _, it, _ in jobs]
+    formats = [pick_format(project, p, it.GetMediaPoolItem()) for p, (_, it, _) in zip(presets, jobs)]
+    swapped = sum(p != cfg["preset"] for p in presets)
+    if swapped:
+        log("%d raw or nested clips cannot use 'Original' and will export as ProRes 422 HQ." % swapped)
 
     counts = {k: tl.GetTrackCount(k) for k in ("video", "audio")}
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
     done = 0
-    rendered = []
+    rendered, notes, switched = [], {}, []
     try:
-        for (track, it, info), (fmt, codec, ext) in zip(jobs, formats):
+        for (track, it, info), (fmt, codec, ext), preset in zip(jobs, formats, presets):
             clip = by_id[info["id"]]
             start, end = int(it.GetStart()), int(it.GetEnd())
-            audio_tracks = {t for t, a in audios
-                            if base(media_path(a)) == base(media_path(it)) and a.GetStart() < end and a.GetEnd() > start
-                            and abs(a.GetStart() - start) <= 1}
+            mine = [(t, a) for t, a in audios if a.GetUniqueId() in info.get("audio", [])]
+            audio_tracks = {t for t, a in mine}
+            # Disabled clips are switched on just for their own render.
+            for part in [it] + [a for _, a in mine]:
+                if not part.GetClipEnabled():
+                    switched.append(part)
+                    part.SetClipEnabled(True)
             for i in range(1, counts["video"] + 1):
                 tl.SetTrackEnable("video", i, i == track)
             for i in range(1, counts["audio"] + 1):
@@ -317,7 +365,7 @@ def export_clips(resolve, cfg, log):
                 rate = re.sub(r"[^\d]", "", str(mpi.GetClipProperty("Sample Rate")))
                 settings.update({"AudioCodec": "lpcm", "AudioBitDepth": 32,
                                  "AudioSampleRate": int(rate) if rate else 48000})
-            if cfg["preset"] == "Original":
+            if preset == "Original":
                 kbps = re.sub(r"[^\d]", "", str(mpi.GetClipProperty("Bit Rate") or ""))
                 settings["VideoQuality"] = int(kbps) if kbps and ("264" in codec or "265" in codec) else "Best"
                 if "10" in str(mpi.GetClipProperty("Bit Depth")) and "265" in codec:
@@ -341,15 +389,21 @@ def export_clips(resolve, cfg, log):
                        "headFrames": info["head"], "tailFrames": info["tail"], "handleFrames": info["handle"],
                        "bodyFrames": end - start - info["head"] - info["tail"], "totalFrames": end - start,
                        "source": clip["path"], "sourceStartFrame": it.GetSourceStartFrame(),
-                       "sourceEndFrame": it.GetSourceEndFrame(), "hasAudio": bool(audio_tracks)}
+                       "sourceEndFrame": it.GetSourceEndFrame(), "hasAudio": bool(audio_tracks), "disabled": clip.get("disabled", "")}
             with open(os.path.join(folder, name + ".crt.json"), "w", encoding="utf-8") as f:
                 json.dump(sidecar, f, indent=2)
             done += 1
+            if clip.get("disabled"):
+                notes[base(name + "." + ext)] = "disabled(%s)" % clip["disabled"]
+            while switched:
+                switched.pop().SetClipEnabled(False)
             rendered.append(os.path.join(folder, name + "." + ext))
     finally:
+        while switched:
+            switched.pop().SetClipEnabled(False)
         for (kind, i), state in enabled.items():
             tl.SetTrackEnable(kind, i, state)
-    show_in_media_pool(project, rendered, log)
+    show_in_media_pool(project, rendered, notes, log)
     log("Done. %d clips exported to %s" % (done, folder))
 
 

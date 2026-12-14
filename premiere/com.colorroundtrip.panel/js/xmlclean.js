@@ -38,45 +38,88 @@
     return !!id && id.textContent === 'timeremap';
   }
 
-  /* keep: [{track: 1-based video track, startFrame}] */
+  function setEnabled(doc, clip, on) {
+    var e = kid(clip, 'enabled');
+    if (!e) e = clip.appendChild(doc.createElement('enabled'));
+    e.textContent = on ? 'TRUE' : 'FALSE';
+  }
+  // Premiere defines a <file> or nested <sequence> once, then refers to it by id.
+  function definitions(doc, tag) {
+    var defs = {};
+    Array.prototype.forEach.call(doc.getElementsByTagName(tag), function (el) {
+      var id = el.getAttribute('id');
+      if (id && el.childNodes.length && !defs[id]) defs[id] = el.cloneNode(true);
+    });
+    return defs;
+  }
+  // Put a definition back at the first surviving reference if the original was removed.
+  function restore(doc, tag, defs) {
+    var seen = {};
+    Array.prototype.slice.call(doc.getElementsByTagName(tag)).forEach(function (el) {
+      var id = el.getAttribute('id');
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      if (!el.childNodes.length && defs[id]) el.parentNode.replaceChild(defs[id].cloneNode(true), el);
+    });
+  }
+  function hasMedia(clip, files) {
+    if (kid(clip, 'sequence')) return true;
+    var f = kid(clip, 'file');
+    if (!f) return false;
+    var full = f.childNodes.length ? f : files[f.getAttribute('id')];
+    return !!full && !!kid(full, 'pathurl');
+  }
+
+  /* keep: [{track: 1-based video track, startFrame, disabled: ''|'V'|'A'|'A&V'}] */
   function cleanXml(text, keep, Parser, Serializer) {
     var doc = new Parser().parseFromString(text, 'text/xml');
     if (doc.getElementsByTagName('parsererror').length) throw new Error('Premiere wrote XML that could not be read.');
-    var seq = doc.getElementsByTagName('sequence')[0];
-    var media = kid(seq, 'media');
-    // A <file> is defined once and later referenced by id, so remember definitions before deleting anything.
-    var defs = {};
-    Array.prototype.forEach.call(doc.getElementsByTagName('file'), function (f) {
-      if (f.childNodes.length && !defs[f.getAttribute('id')]) defs[f.getAttribute('id')] = f.cloneNode(true);
-    });
-    var removedIds = {};
-    ['video', 'audio'].forEach(function (kind) {
-      var section = kid(media, kind);
-      if (!section) return;
-      kids(section, 'track').forEach(function (track, ti) {
-        squareEdges(track);
-        kids(track, 'generatoritem').forEach(drop);
-        kids(track, 'clipitem').forEach(function (c) {
-          var wanted = kind === 'audio' || keep.some(function (k) {
-            return k.track === ti + 1 && Math.abs(k.startFrame - num(c, 'start')) <= 1;
+    var top = doc.getElementsByTagName('sequence')[0];
+    var files = definitions(doc, 'file'), sequences = definitions(doc, 'sequence');
+    restore(doc, 'sequence', sequences);
+    var removedIds = {}, audioState = {};
+    Array.prototype.slice.call(doc.getElementsByTagName('sequence')).forEach(function (seq) {
+      var media = kid(seq, 'media');
+      if (!media) return;
+      ['video', 'audio'].forEach(function (kind) {
+        var section = kid(media, kind);
+        if (!section) return;
+        kids(section, 'track').forEach(function (track, ti) {
+          squareEdges(track);
+          kids(track, 'generatoritem').forEach(drop);
+          kids(track, 'clipitem').forEach(function (c) {
+            var wanted = true, match = null;
+            if (kind === 'video' && seq === top) {
+              keep.forEach(function (k) {
+                if (k.track === ti + 1 && Math.abs(k.startFrame - num(c, 'start')) <= 1) match = k;
+              });
+              wanted = !!match;
+            } else if (kind === 'video') wanted = hasMedia(c, files);  // inside a nest
+            if (!wanted) { removedIds[c.getAttribute('id')] = true; drop(c); return; }
+            if (match) {
+              var off = match.disabled || '';
+              setEnabled(doc, c, off.indexOf('V') < 0);
+              kids(c, 'link').forEach(function (l) {
+                var r = kid(l, 'linkclipref');
+                if (r) audioState[r.textContent] = off.indexOf('A') < 0;
+              });
+              audioState[c.getAttribute('id')] = undefined;
+            }
+            kids(c, 'filter').forEach(function (f) { if (!isRetime(f)) drop(f); });
+            kids(c, 'compositemode').forEach(drop);
           });
-          if (!wanted || kid(c, 'sequence')) { removedIds[c.getAttribute('id')] = true; drop(c); return; }
-          kids(c, 'filter').forEach(function (f) { if (!isRetime(f)) drop(f); });
-          kids(c, 'compositemode').forEach(drop);
         });
       });
+    });
+    Array.prototype.forEach.call(doc.getElementsByTagName('clipitem'), function (c) {
+      var on = audioState[c.getAttribute('id')];
+      if (on !== undefined) setEnabled(doc, c, on);
     });
     Array.prototype.slice.call(doc.getElementsByTagName('link')).forEach(function (l) {
       var r = kid(l, 'linkclipref');
       if (r && removedIds[r.textContent]) drop(l);
     });
-    var seen = {};
-    Array.prototype.slice.call(doc.getElementsByTagName('file')).forEach(function (f) {
-      var id = f.getAttribute('id');
-      if (seen[id]) return;
-      seen[id] = true;
-      if (!f.childNodes.length && defs[id]) f.parentNode.replaceChild(defs[id].cloneNode(true), f);
-    });
+    restore(doc, 'file', files);
     return new Serializer().serializeToString(doc);
   }
   root.cleanXml = cleanXml;

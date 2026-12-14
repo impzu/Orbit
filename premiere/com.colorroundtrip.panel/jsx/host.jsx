@@ -33,16 +33,34 @@ function crtEach(tracks, fn) {
     for (var i = 0; i < clips.numItems; i++) fn(clips[i], t);
   }
 }
-function crtUsable(c) {
+/* Why a clip cannot go to Resolve, or null if it can. Disabled clips and nests are included. */
+function crtSkipReason(c) {
+  if (c.isAdjustmentLayer()) return 'adjustment layer';
   var p = c.projectItem;
-  if (!p || c.isAdjustmentLayer()) return false;
-  if (p.isSequence && p.isSequence()) return false;
-  if (p.isMulticamClip && p.isMulticamClip()) return false;
-  return !!p.getMediaPath() && !c.disabled;
+  if (!p) return 'title or graphic';
+  if (!crtCompound(p) && !p.getMediaPath()) return 'no media file: title, graphic or color matte';
+  return null;
 }
-function crtInfo(c, t) {
-  return { name: c.name, path: c.projectItem.getMediaPath(), track: t + 1, start: c.start.seconds, end: c.end.seconds,
-           srcIn: c.inPoint.seconds, srcOut: c.outPoint.seconds, speed: c.getSpeed(), reversed: !!c.isSpeedReversed() };
+/* Nests, multicam and merged clips have no single media file, so they are matched by name. */
+function crtCompound(p) {
+  return !!((p.isSequence && p.isSequence()) || (p.isMulticamClip && p.isMulticamClip()) || (p.isMergedClip && p.isMergedClip()));
+}
+function crtKey(p) { return crtCompound(p) || !p.getMediaPath() ? 'seq:' + p.name : p.getMediaPath(); }
+function crtPartners(seq, key, start, tol) {
+  var found = [];
+  crtEach(seq.audioTracks, function (c, t) {
+    if (c.projectItem && Math.abs(c.start.seconds - start) < tol && crtKey(c.projectItem) === key) found.push({ clip: c, track: t });
+  });
+  return found;
+}
+function crtInfo(seq, c, t) {
+  var key = crtKey(c.projectItem), audio = crtPartners(seq, key, c.start.seconds, 0.5 / crtFps(seq));
+  var audioOff = audio.length > 0;
+  for (var i = 0; i < audio.length; i++) if (!audio[i].clip.disabled) audioOff = false;
+  var off = c.disabled ? (audioOff ? 'A&V' : 'V') : (audioOff ? 'A' : '');
+  return { name: c.name, path: key, compound: crtCompound(c.projectItem), disabled: off, track: t + 1,
+           start: c.start.seconds, end: c.end.seconds, srcIn: c.inPoint.seconds, srcOut: c.outPoint.seconds,
+           speed: c.getSpeed(), reversed: !!c.isSpeedReversed() };
 }
 
 function crtExport(a) {
@@ -51,8 +69,9 @@ function crtExport(a) {
     if (!seq) throw new Error('Open a timeline first.');
     var clips = [], skipped = [];
     crtEach(seq.videoTracks, function (c, t) {
-      if (crtUsable(c)) clips.push(crtInfo(c, t));
-      else skipped.push(c.name + ' (title, adjustment layer, nest, multicam or disabled)');
+      var why = crtSkipReason(c);
+      if (why) skipped.push(c.name + ' (' + why + ')');
+      else clips.push(crtInfo(seq, c, t));
     });
     if (!clips.length) throw new Error('No video clips to export.');
     clips.sort(function (x, y) { return x.start - y.start || x.track - y.track; });
@@ -68,7 +87,7 @@ function crtPrepare(a) {
     if (!seq) throw new Error('Open a timeline first.');
     app.project.save();
     if (args.mode === 'selected') {
-      crtEach(seq.videoTracks, function (c, t) { if (c.isSelected() && crtUsable(c)) chosen.push(crtInfo(c, t)); });
+      crtEach(seq.videoTracks, function (c, t) { if (c.isSelected() && !crtSkipReason(c)) chosen.push(crtInfo(seq, c, t)); });
       if (!chosen.length) throw new Error('Select one or more video clips first.');
     } else {
       var before = {}, i;
@@ -81,7 +100,7 @@ function crtPrepare(a) {
       copy.name = seq.name + '_COLOR';
       app.project.openSequence(copy.sequenceID);
       seq = copy;
-      crtEach(seq.videoTracks, function (c, t) { if (crtUsable(c)) chosen.push(crtInfo(c, t)); });
+      crtEach(seq.videoTracks, function (c, t) { if (!crtSkipReason(c) && c.projectItem.name.indexOf('NEST_') !== 0) chosen.push(crtInfo(seq, c, t)); });
     }
     return { seqId: seq.sequenceID, clips: chosen };
   });
@@ -207,15 +226,15 @@ function crtNest(a) {
     var fps = crtFps(seq), tol = 0.5 / fps, vt = job.track - 1, video = null, audio = [];
     crtEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - job.start) < tol) video = c; });
     if (!video) throw new Error('Cannot find ' + job.label + ' on the timeline.');
-    var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, path = video.projectItem.getMediaPath();
+    var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, key = crtKey(video.projectItem);
     var label = video.projectItem.getColorLabel(), size = crtSourceSize(video.projectItem);
-    crtEach(seq.audioTracks, function (c, t) {
-      if (c.projectItem && c.projectItem.getMediaPath() === path && Math.abs(c.start.seconds - start) < tol) audio.push({ clip: c, track: t });
-    });
+    audio = crtPartners(seq, key, start, tol);
 
     // Build the nest from exactly this clip and its linked audio.
     crtEach(seq.videoTracks, function (c) { c.setSelected(false, false); });
     crtEach(seq.audioTracks, function (c) { c.setSelected(false, false); });
+    video.disabled = false;
+    for (var n = 0; n < audio.length; n++) audio[n].clip.disabled = false;
     video.setSelected(true, true);
     for (var i = 0; i < audio.length; i++) audio[i].clip.setSelected(true, true);
     var oldIn = seq.getInPoint ? seq.getInPoint() : null, oldOut = seq.getOutPoint ? seq.getOutPoint() : null;
@@ -286,6 +305,9 @@ function crtNest(a) {
     var mapTime = function (k) { return B + (k - origIn); };
     crtApply(videoFx, placedV, seq, 'video', vt, mapTime, warnings);
     if (placedA && audioFx) crtApply(audioFx, placedA, seq, 'audio', aTrack, mapTime, warnings);
+    var off = job.disabled || '';
+    placedV.disabled = off.indexOf('V') >= 0;
+    if (placedA) placedA.disabled = off.indexOf('A') >= 0;
     if (oldIn !== null && Number(oldIn) >= 0) seq.setInPoint(Number(oldIn));
     if (oldOut !== null && Number(oldOut) >= 0) seq.setOutPoint(Number(oldOut));
     return { warnings: warnings };

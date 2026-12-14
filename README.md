@@ -41,4 +41,7 @@ Send me any `STOPPED:` message or warning from either panel's log.
   `.crt.json` file beside each graded clip. Keep those files.
 - **J and L cuts:** audio that doesn't start with its picture is left on the timeline as it is, not replaced.
 - **New grade versions:** import again from your original timeline. Clips already nested are skipped.
-- **Skipped:** titles, adjustment layers, nests, multicam and disabled clips.
+- **Skipped:** titles, graphics, color mattes and adjustment layers. The log names each one and why.
+- **Disabled clips** go to Resolve disabled. Grade them anyway; their nests come back disabled.
+- **Nests, multicam and merged clips** are included, matched by name, and are the least tested part.
+- **Raw footage** (such as .braw) exports as ProRes 422 HQ, even with `Original` selected.
