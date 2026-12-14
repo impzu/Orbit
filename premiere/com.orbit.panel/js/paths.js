@@ -9,22 +9,16 @@
   /* Blank settings mean "use this project's folders under AppData". */
   function folders(cfg, project) {
     var base = path.join(home, 'projects', safe(project));
-    var xml = cfg.exchange || path.join(base, 'xml');
-    var graded = cfg.graded || (cfg.exchange ? path.join(cfg.exchange, 'GRADED') : path.join(base, 'graded'));
+    var xml = cfg.xml || path.join(base, 'xml');
+    var graded = cfg.graded || (cfg.xml ? path.join(cfg.xml, 'GRADED') : path.join(base, 'graded'));
     return { xml: xml, graded: graded };
   }
-  /* Read settings, moving the file from its old name the first time. */
   function loadConfig(defaults) {
-    var file = path.join(home, 'orbit_premiere.json');
-    var old = path.join(os.homedir(), '.color_roundtrip_premiere.json');
     try {
-      if (!fs.existsSync(file) && fs.existsSync(old)) {
-        fs.mkdirSync(home, { recursive: true });
-        fs.writeFileSync(file, fs.readFileSync(old));
-        fs.unlinkSync(old);
-      }
-      var saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-      for (var k in saved) defaults[k] = saved[k];
+      var saved = JSON.parse(fs.readFileSync(path.join(home, 'orbit_premiere.json'), 'utf8'));
+      // Folder choices from before settings were versioned are reset to the defaults.
+      var keep = saved.version === defaults.version ? Object.keys(defaults) : ['buffer', 'ffmpeg', 'bin', 'theme'];
+      keep.forEach(function (k) { if (saved[k] !== undefined) defaults[k] = saved[k]; });
     } catch (e) {}
     return defaults;
   }

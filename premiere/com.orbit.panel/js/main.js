@@ -1,13 +1,14 @@
 (function () {
   var fs = require('fs'), path = require('path');
-  var cfg = window.OrbitPaths.loadConfig({ buffer: '1.0', exchange: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff' });
+  var cfg = window.OrbitPaths.loadConfig({ version: 2, buffer: '1.0', xml: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff' });
   // The folders of whichever project is open right now.
   async function projectFolders() {
-    var res = await host('crtProject');
+    var res = await host('orbitProject');
     return window.OrbitPaths.folders(cfg, res.name);
   }
   var $ = function (id) { return document.getElementById(id); };
-  Object.keys(cfg).forEach(function (k) { $(k).value = cfg[k]; });
+  var FIELDS = ['buffer', 'xml', 'graded', 'ffmpeg', 'bin', 'theme'];
+  FIELDS.forEach(function (k) { $(k).value = cfg[k]; });
   function log(s, kind) {
     var line = document.createElement('div');
     line.textContent = s;
@@ -50,12 +51,26 @@
     cfg.theme = hex;
     window.OrbitPaths.saveConfig(cfg);
   }
+  // Show the real default paths in grey inside the empty folder boxes.
+  async function showDefaults() {
+    var name = '<project name>';
+    try { name = (await host('orbitProject')).name; } catch (e) {}
+    var typed = { xml: $('xml').value.trim(), graded: $('graded').value.trim() };
+    var shown = { xml: window.OrbitPaths.folders({ xml: '', graded: '' }, name).xml,
+                  graded: window.OrbitPaths.folders({ xml: typed.xml, graded: '' }, name).graded };
+    ['xml', 'graded'].forEach(function (k) {
+      // safe() replaces < and >, so put the stand-in name back for display.
+      var text = name === '<project name>' ? shown[k].replace('_project name_', name) : shown[k];
+      $(k).placeholder = text;
+      $(k).title = $(k).value || text;
+    });
+  }
   function strip() {
     var b = parseFloat($('buffer').value);
     $('stripNote').textContent = b >= 0 ? 'Each nest keeps ' + b + 's before and after the clip. Missing footage is filled with reversed frames.' : 'Enter a number of seconds.';
   }
   function save() {
-    Object.keys(cfg).forEach(function (k) { cfg[k] = $(k).value.trim(); });
+    FIELDS.forEach(function (k) { cfg[k] = $(k).value.trim(); });
     if (isNaN(parseFloat(cfg.buffer))) throw new Error('Buffer must be a number.');
     window.OrbitPaths.saveConfig(cfg);
   }
@@ -80,7 +95,7 @@
     fs.mkdirSync(dirs.xml, { recursive: true });
     fs.mkdirSync(dirs.graded, { recursive: true });
     var raw = path.join(dirs.xml, '_premiere_raw.xml');
-    var res = await host('crtExport', { xml: raw });
+    var res = await host('orbitExport', { xml: raw });
     var seen = {}, total = {};
     res.clips.forEach(function (c) { var s = stem(c); total[s] = (total[s] || 0) + 1; });
     var stamp = Date.now().toString(36);
@@ -103,7 +118,7 @@
     });
     if (kept !== res.clips.length) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + res.clips.length + '. Nothing was exported.');
     fs.writeFileSync(out, xml);
-    fs.writeFileSync(path.join(dirs.xml, 'roundtrip.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips }, null, 2));
+    fs.writeFileSync(path.join(dirs.xml, 'orbit_clips.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips }, null, 2));
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
     var offCount = res.clips.filter(function (c) { return c.disabled; }).length;
     if (offCount) log(offCount + ' of these are disabled. Grade them too; they come back disabled.');
@@ -111,11 +126,11 @@
   }
 
   async function importColor(mode) {
-    var dirs = await projectFolders(), graded = dirs.graded, list_file = path.join(dirs.xml, 'roundtrip.json');
+    var dirs = await projectFolders(), graded = dirs.graded, list_file = path.join(dirs.xml, 'orbit_clips.json');
     if (!fs.existsSync(list_file)) throw new Error('Nothing has been exported from this project yet. Looked in ' + dirs.xml);
     if (!fs.existsSync(graded)) throw new Error('No graded folder yet. Export from Resolve first. Looked for ' + graded);
     var manifest = JSON.parse(fs.readFileSync(list_file, 'utf8'));
-    var list = await host('crtPrepare', { mode: mode });
+    var list = await host('orbitPrepare', { mode: mode });
     var jobs = [], used = {}, half = 0.5 / manifest.fps;
     list.clips.forEach(function (c) {
       var cands = manifest.clips.filter(function (m) {
@@ -132,13 +147,13 @@
     });
     var done = 0;
     for (var i = 0; i < jobs.length; i++) {
-      var r = await host('crtNest', { job: jobs[i], buffer: parseFloat(cfg.buffer), bin: cfg.bin, seqId: list.seqId });
+      var r = await host('orbitNest', { job: jobs[i], buffer: parseFloat(cfg.buffer), bin: cfg.bin, seqId: list.seqId });
       r.warnings.forEach(function (w) { log(jobs[i].label + ': ' + w, 'warn'); });
       done++;
       $('progress').value = done / jobs.length;
       log('Nested ' + done + '/' + jobs.length);
     }
-    await host('crtShow', { seqId: list.seqId });
+    await host('orbitShow', { seqId: list.seqId });
     log('Finished: ' + done + ' of ' + list.clips.length + ' clips.', 'ok');
   }
 
@@ -174,6 +189,7 @@
       var id = b.getAttribute('data-for');
       var r = window.cep.fs.showOpenDialogEx(false, true, 'Choose a folder', $(id).value);
       if (r && r.data && r.data.length) $(id).value = r.data[0];
+      showDefaults();
     };
   });
   $('buffer').oninput = strip;
@@ -196,11 +212,14 @@
   $('hue').onchange = function () { pick($('theme').value); };
   $('theme').onchange = function () { if (/^#[0-9a-f]{6}$/i.test($('theme').value)) pick($('theme').value); else theme(cfg.theme); };
   theme(cfg.theme);
+  $('xml').onchange = $('graded').onchange = showDefaults;
+  showDefaults();
   strip();
   document.querySelectorAll('.tab').forEach(function (t) {
     t.onclick = function () {
       document.querySelectorAll('.tab,section').forEach(function (e) { e.classList.remove('on'); });
       t.classList.add('on'); $(t.getAttribute('data-t')).classList.add('on');
+      showDefaults();
     };
   });
 })();

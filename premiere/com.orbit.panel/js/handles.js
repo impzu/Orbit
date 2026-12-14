@@ -5,7 +5,7 @@
   function latestGraded(folder, id) {
     var best = null;
     fs.readdirSync(folder).forEach(function (f) {
-      if (!/\.crt\.json$/.test(f)) return;
+      if (!/\.orbit\.json$/.test(f)) return;
       var d;
       try { d = JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8')); } catch (e) { return; }
       if (d.id !== id || !fs.existsSync(path.join(folder, d.file))) return;

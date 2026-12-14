@@ -1,52 +1,121 @@
-# Orbit.
-![Orbit logo](assets/orbit-logo.png)
+<p align="center"><img src="assets/orbit-logo-title.png" alt="Orbit." width="360"></p>
 
-Color roundtrip between Premiere Pro and DaVinci Resolve (early build, Resolve side not yet tested)
+# Orbit
 
-## Get updates
-`git clone https://github.com/impzu/ColorsRoundtrip` once, then `git pull` after each fix.
-Run the installer again after every pull.
+**Edit in Adobe Premiere Pro, color grade in DaVinci Resolve, and get the color back into your edit without rebuilding it by hand.**
+
+Orbit is two panels: one inside Premiere and one inside Resolve. They pass your cut back and forth.
+
+> **Status: early build.** The Premiere panel has had first tests. The Resolve panel and the full trip
+> there and back have **not** been tested yet. Work on a copy of your project.
+
+## Why it exists
+Premiere is where many people edit. Resolve is where many people color. Moving a finished cut between them
+usually means exporting a file, fixing what did not survive, rendering shots one by one and lining them up
+again. Orbit automates those steps.
+
+## How it works
+1. **Premiere: Export timeline XML.** Orbit writes an XML file (a text description of your timeline) with the
+   cuts and speed changes, and without effects, transforms, transitions or adjustment layers.
+2. **Resolve: import the XML**, then press **Relayer**. On a copy of the timeline, Orbit spreads clips across
+   tracks and adds "handles": about a second of extra footage before and after each clip.
+3. **Grade** each shot.
+4. **Resolve: Export graded clips.** Every clip is rendered on its own.
+5. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
+   (a timeline inside a clip) holding the graded file on top of the original.
+
+Where a file has too little footage for a full handle, Premiere creates the missing part by playing
+the start or end of the shot in reverse.
+
+## What you need
+- Windows 10 or 11
+- Adobe Premiere Pro 26
+- DaVinci Resolve **Studio** 21.2 or newer (the free version will not run the panel)
+- [Python 3](https://www.python.org/downloads/) (64-bit), used by Resolve
+- [ffmpeg](https://ffmpeg.org/), used to make reversed handles: `winget install ffmpeg`
+- [Git](https://git-scm.com/download/win), if you want to update with one command
 
 ## Install
-Needs: Windows, Premiere 26, DaVinci Resolve **Studio 21.2 or newer**, Python 3 (64-bit), ffmpeg.
-- Windows: right-click `install_windows.bat` > Run as administrator. ffmpeg: `winget install ffmpeg`.
-- Premiere: Window > Extensions > Orbit.
-- Resolve: Workspace > Scripts > Utility > Orbit.
+```
+git clone https://github.com/impzu/ColorsRoundtrip
+```
+No Git? Use **Code > Download ZIP** on GitHub and unzip it.
+
+Close Premiere and Resolve, then right-click `install_windows.bat` and choose **Run as administrator**.
+The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which this panel needs.
+
+- In Premiere: **Window > Extensions > Orbit**
+- In Resolve: **Workspace > Scripts > Utility > Orbit**
+
+**To update:** `git pull`, run the installer again, restart both apps.
 
 ## Settings
-Saved in `%APPDATA%\Orbit` as `orbit_premiere.json` and `orbit_resolve.json`.
-With the folder boxes blank, files go to `%APPDATA%\Orbit\projects\<Premiere project>\xml` and `\graded`.
-Both panels need the same **buffer**. In Premiere, if ffmpeg is not found, enter its full path.
+| Setting | Where | What it does |
+|---|---|---|
+| Buffer | both | Handle length in seconds (default 1). **Must match in both apps.** |
+| XML folder | both | Where the XML and clip list go |
+| Video folder | both | Where graded clips go |
+| ffmpeg | Premiere | Full path, if it is not found automatically |
+| Bin for nests | Premiere | Default `NESTS` |
+| File name | Resolve | Default `COLOR_{name}_v{version}`; also `{timeline}` and `{date}` |
+| Export preset | Resolve | See below |
+| Theme color | both | Accent color of the panel |
 
-## Use
-1. Premiere: Export timeline XML.
-2. Resolve: File > Import > Timeline, pick `*_for_resolve.xml`.
-3. Resolve: **Relayer**. It works on a duplicate timeline. Grade that one.
-4. Resolve: **Export graded clips**.
-5. Premiere: Import whole timeline (makes a `_COLOR` copy) or selected clips (edits the open timeline; the project is saved first).
+Leave the folder boxes empty to use the defaults:
 
-## First test (do this before a real project)
-Use a copy of a project with about 5 clips: one plain, one with scale/position and Lumetri,
-one at 200% speed, one starting at the very first frame of its file, and two cut from the same file.
-Run it with **no grade**. Then put the original over the result with the Difference blend mode: it should be black.
-Send me any `STOPPED:` message or warning from either panel's log.
+```
+%APPDATA%\Orbit\
+  orbit_premiere.json        Premiere settings
+  orbit_resolve.json         Resolve settings
+  projects\<Premiere project name>\
+    xml\                     XML and clip list
+    graded\                  graded clips and reversed handles
+```
 
-## Know before you rely on it
-- **Speed changes:** check retimed clips right after importing into Resolve. Resolve's XML import can put them
-  on the wrong source frames. Relayer lists them.
-- **Export presets:** `Original` stops on 10-bit H.264 (FX30 XAVC S). Use `ProRes 422 HQ` there.
-  ProRes is the safest choice for an identical look with any camera. `Original` still re-encodes.
-- **32-bit float audio:** MP4 cannot hold it, so MP4 sources export as .mov. Check one file's audio format.
-- **Transitions** on the original clips are not re-added to the nests. Add them back afterwards; the handles are there.
-- **Effects:** re-adding filters uses Premiere's undocumented scripting (QE). Check Lumetri curves, masks and
-  third-party effects by eye; scripts often cannot copy those.
-- **Track layout:** inside a nest the graded clip sits one track above the original.
-- **Mixed frame rates:** graded clips are rendered at the timeline's frame rate.
-- **Reversed handles:** made by Premiere's panel with ffmpeg (ProRes, silent). The "missing handle" note is a
-  `.crt.json` file beside each graded clip. Keep those files.
-- **J and L cuts:** audio that doesn't start with its picture is left on the timeline as it is, not replaced.
-- **New grade versions:** import again from your original timeline. Clips already nested are skipped.
-- **Skipped:** titles, graphics, color mattes and adjustment layers. The log names each one and why.
-- **Disabled clips** go to Resolve disabled. Grade them anyway; their nests come back disabled.
-- **Nests, multicam and merged clips** are included, matched by name, and are the least tested part.
-- **Raw footage** (such as .braw) exports as ProRes 422 HQ, even with `Original` selected.
+If you choose your own folders, set the same ones in both panels. Resolve puts its renders in a `GRADED`
+folder inside the folder you pick, so point Premiere's video folder at that `GRADED` folder.
+
+## Export presets
+- **Original** tries to match each source file's format. It stops if that would lose quality
+  (for example 10-bit H.264). It is still a re-encode. MP4 sources are saved as `.mov` so audio can be 32-bit float.
+- **QuickTime/H.264** makes smaller files.
+- **ProRes 422 HQ** makes large files and is the safest choice for keeping the grade as you see it.
+
+Raw footage (such as `.braw`) and nested clips always export as ProRes 422 HQ under *Original*.
+
+## First test
+Use a copy of a project with about five clips: one plain, one with scale/position and color effects,
+one at 200% speed, one starting on the first frame of its file, and two cut from the same file.
+Go through all the steps **without grading**. Put the original over the result with the Difference blend
+mode: the picture should be black.
+
+## Good to know
+- **Disabled clips** are sent too. Grade them; their nests come back disabled.
+- **Speed changes:** check retimed clips after importing into Resolve, as its XML import may misplace them.
+- **Transitions** are not re-added to the nests. Add them again afterwards.
+- **Effects** are re-applied using undocumented Premiere scripting. Check masks, curves and third-party effects.
+- **Nests, multicam and merged clips** are included but are the least tested.
+- **J and L cuts:** audio that does not start with its picture stays on the timeline unchanged.
+- **Left out:** titles, graphics, black video, color mattes and adjustment layers. The log lists each one.
+- **New grade versions:** import again from your original timeline; clips already nested are skipped.
+- Keep the small `.orbit.json` file beside each graded clip. Premiere reads it.
+
+## Troubleshooting
+| Problem | Try |
+|---|---|
+| Orbit is missing from Premiere's Extensions menu | Run the installer again, then restart Premiere |
+| Orbit is missing from Resolve's Scripts menu | Check you have Resolve Studio and 64-bit Python 3 |
+| `ffmpeg not found` | Enter the full path to `ffmpeg.exe` in Premiere's settings and press **Test** |
+| `No clips matched` | Export again from Premiere and import the new XML |
+| Anything that says `STOPPED` | Copy the message from the log into a GitHub issue |
+
+## What's in this repo
+| Path | Contents |
+|---|---|
+| `premiere/com.orbit.panel/` | Premiere panel (HTML, JavaScript and ExtendScript) |
+| `resolve/Orbit.py` | Resolve panel (Python) |
+| `assets/` | Logo files and the scripts that draw them |
+| `install_windows.bat` | Installer |
+| `PROGRESS.md` | Development notes |
+
+The "Orbit." title uses the [Outfit](https://fonts.google.com/specimen/Outfit) typeface (SIL Open Font License).

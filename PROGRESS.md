@@ -18,6 +18,9 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 
 - [x] Settings in AppData\Orbit; per-project xml and graded folders
 
+- [x] Renamed everything to Orbit; default paths shown as placeholders; new README
+- [ ] Waiting on answer: put black video into the XML using a generated black file?
+
 ## Not yet confirmed in the real apps
 - Premiere nesting and effect copy (tested only against a mock)
 - Resolve Relayer and export (tested only against a mock)

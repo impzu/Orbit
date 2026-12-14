@@ -6,24 +6,23 @@ import datetime, json, os, re, time
 HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"), "Orbit")
 PROJECTS = os.path.join(HOME, "projects")
 CONFIG = os.path.join(HOME, "orbit_resolve.json")
-OLD_CONFIG = os.path.join(os.path.expanduser("~"), ".color_roundtrip_resolve.json")
-MARK = "crt:"  # prefix of the marker data that identifies a relayered clip
-DEFAULTS = {"buffer": "1.0", "exchange": "", "export": "",
+MARK = "orbit:"  # prefix of the marker data that identifies a relayered clip
+DEFAULTS = {"version": 2, "buffer": "1.0", "xml": "", "video": "",
             "template": "COLOR_{name}_v{version}", "preset": "Original", "theme": "#7b8cff"}
 RAW = ("braw", "r3d", "ari", "arx", "crm", "nev")
 PRESETS = ["Original", "QuickTime/H.264", "ProRes 422 HQ"]
 
 
 def load_config():
-    # Move settings saved under the old file name, once.
-    if not os.path.isfile(CONFIG) and os.path.isfile(OLD_CONFIG):
-        os.makedirs(HOME, exist_ok=True)
-        os.replace(OLD_CONFIG, CONFIG)
     try:
         with open(CONFIG, encoding="utf-8") as f:
-            return dict(DEFAULTS, **json.load(f))
+            saved = json.load(f)
     except (OSError, ValueError):
         return dict(DEFAULTS)
+    # Folder choices from before settings were versioned are reset to the defaults.
+    current = saved.get("version") == DEFAULTS["version"]
+    keep = DEFAULTS if current else ("buffer", "template", "preset", "theme")
+    return dict(DEFAULTS, **{k: saved[k] for k in keep if k in saved})
 
 
 def save_config(cfg):
@@ -42,15 +41,15 @@ def load_json(path):
 
 def find_manifest(cfg, timeline_name):
     """The clip list Premiere wrote for this timeline. Resolve's project name may differ, so match the timeline."""
-    if cfg["exchange"]:
-        found = [os.path.join(cfg["exchange"], "roundtrip.json")]
+    if cfg["xml"]:
+        found = [os.path.join(cfg["xml"], "orbit_clips.json")]
     else:
         found = []
         if os.path.isdir(PROJECTS):
-            found = [os.path.join(PROJECTS, p, "xml", "roundtrip.json") for p in os.listdir(PROJECTS)]
+            found = [os.path.join(PROJECTS, p, "xml", "orbit_clips.json") for p in os.listdir(PROJECTS)]
     found = [p for p in found if os.path.isfile(p)]
     if not found:
-        raise RuntimeError("No roundtrip.json found. Run Export in Premiere first.")
+        raise RuntimeError("No orbit_clips.json found. Run Export in Premiere first.")
     wanted = re.sub(r"_relayered_\d{6}$", "", timeline_name)
     same = [p for p in found if load_json(p).get("timeline") == wanted]
     return max(same or found, key=os.path.getmtime)
@@ -64,7 +63,7 @@ def read_manifest(path):
 
 
 def graded_folder(cfg, manifest_path):
-    custom = cfg["export"] or cfg["exchange"]
+    custom = cfg["video"] or cfg["xml"]
     if custom:
         return os.path.join(custom, "GRADED")
     return os.path.join(os.path.dirname(os.path.dirname(manifest_path)), "graded")
@@ -198,7 +197,7 @@ def relayer(resolve, cfg, log):
         else:
             unmatched.append(it.GetName())
     if not matched:
-        raise RuntimeError("No clips matched roundtrip.json. Is this the XML from the latest Premiere export?")
+        raise RuntimeError("No clips matched orbit_clips.json. Is this the XML from the latest Premiere export?")
 
     partners = pair_audio(videos, audios)
 
@@ -247,7 +246,7 @@ def relayer(resolve, cfg, log):
                 a.SetClipEnabled(False)
         if off:
             log("disabled(%s): %s - grade it anyway" % (off, c["label"]))
-        it.AddMarker(float(it.GetLeftOffset() + head), "Blue", "roundtrip", c["label"], 1.0, MARK + json.dumps(data))
+        it.AddMarker(float(it.GetLeftOffset() + head), "Blue", "orbit", c["label"], 1.0, MARK + json.dumps(data))
         if head < h or tail < h:
             short.append("%s: missing %d head / %d tail frames" % (c["label"], h - head, h - tail))
         if abs(c.get("speed", 1) - 1) > 0.001 or c.get("reversed"):
@@ -263,7 +262,7 @@ def relayer(resolve, cfg, log):
 def next_version(folder, clip_key):
     n = 0
     for f in os.listdir(folder):
-        if f.endswith(".crt.json"):
+        if f.endswith(".orbit.json"):
             try:
                 with open(os.path.join(folder, f), encoding="utf-8") as fh:
                     d = json.load(fh)
@@ -318,6 +317,18 @@ def pick_format(project, preset, mpi):
         raise RuntimeError("Resolve on this computer cannot encode preset '%s' for %s (codec: %s). "
                            "Choose ProRes 422 HQ." % (preset, base(source), codec_text))
     return fmt, codec, out
+
+
+def default_folders(custom_xml, timeline_name, project_name):
+    """The folders that would be used right now if the boxes were left empty."""
+    blank = dict(DEFAULTS, xml="")
+    try:
+        manifest = find_manifest(blank, timeline_name)
+    except (RuntimeError, OSError):
+        name = re.sub(r'[<>:"/\\|?*]', "_", project_name) or "<project name>"
+        manifest = os.path.join(PROJECTS, name, "xml", "orbit_clips.json")
+    video = graded_folder(dict(blank, xml=custom_xml), manifest)
+    return os.path.dirname(manifest), video
 
 
 def show_in_media_pool(project, paths, notes, log):
@@ -434,7 +445,7 @@ def export_clips(resolve, cfg, log):
                        "bodyFrames": end - start - info["head"] - info["tail"], "totalFrames": end - start,
                        "source": clip["path"], "sourceStartFrame": it.GetSourceStartFrame(),
                        "sourceEndFrame": it.GetSourceEndFrame(), "hasAudio": bool(audio_tracks), "disabled": clip.get("disabled", "")}
-            with open(os.path.join(folder, name + ".crt.json"), "w", encoding="utf-8") as f:
+            with open(os.path.join(folder, name + ".orbit.json"), "w", encoding="utf-8") as f:
                 json.dump(sidecar, f, indent=2)
             done += 1
             if clip.get("disabled"):
@@ -504,7 +515,7 @@ def main(resolve, fusion, bmd):
     def button(ident, label):
         return ui.Button({"ID": ident, "Text": label, "Weight": 0})
 
-    win = disp.AddWindow({"ID": "crt", "WindowTitle": "Orbit", "Geometry": [200, 200, 660, 620],
+    win = disp.AddWindow({"ID": "orbit", "WindowTitle": "Orbit", "Geometry": [200, 200, 660, 620],
                           "StyleSheet": style_for(cfg["theme"])},
         ui.VGroup({"Spacing": 10}, [
             ui.TabBar({"ID": "tabs", "Weight": 0}),
@@ -518,10 +529,9 @@ def main(resolve, fusion, bmd):
                     button("export", "Export graded clips")]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Buffer (seconds)", field("buffer")),
-                    row("XML folder", field("exchange"), button("browseExchange", "Browse")),
-                    row("Export folder", field("export"), button("browseExport", "Browse")),
-                    text("Leave both folders blank to use %APPDATA%\\Orbit\\projects."),
-                    row("File name", field("template")),
+                    row("XML folder", field("xml"), button("browseXml", "Browse")),
+                    row("Video folder", field("video"), button("browseVideo", "Browse")),
+                                        row("File name", field("template")),
                     text("You can use {name} {version} {timeline} {date}"),
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
                     text("", ID="note"),
@@ -551,7 +561,7 @@ def main(resolve, fusion, bmd):
         ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
 
     def gather():
-        for k in ("buffer", "exchange", "export", "template", "theme"):
+        for k in ("buffer", "xml", "video", "template", "theme"):
             cfg[k] = ui_items[k].Text.strip()
         cfg["preset"] = ui_items["preset"].CurrentText
         try:
@@ -592,6 +602,7 @@ def main(resolve, fusion, bmd):
 
     def switch(ev):
         ui_items["stack"].CurrentIndex = ev["Index"]
+        show_defaults()
 
     def preset_changed(ev):
         ui_items["note"].Text = PRESET_NOTES.get(ui_items["preset"].CurrentText, "")
@@ -605,9 +616,23 @@ def main(resolve, fusion, bmd):
     win.On.relayer.Clicked = run(relayer)
     win.On.export.Clicked = run(export_clips)
     win.On.save.Clicked = run(None)
-    win.On.browseExchange.Clicked = browse("exchange")
-    win.On.browseExport.Clicked = browse("export")
-    win.On.crt.Close = close
+    win.On.browseXml.Clicked = browse("xml")
+    win.On.browseVideo.Clicked = browse("video")
+    win.On.orbit.Close = close
+    def show_defaults():
+        """Full default paths, in grey, inside the empty folder boxes."""
+        project = resolve.GetProjectManager().GetCurrentProject()
+        timeline = project.GetCurrentTimeline() if project else None
+        xml, video = default_folders(ui_items["xml"].Text.strip(), timeline.GetName() if timeline else "",
+                                     project.GetName() if project else "")
+        ui_items["xml"].PlaceholderText = xml
+        ui_items["video"].PlaceholderText = video
+
+    def folder_changed(ev):
+        show_defaults()
+
+    win.On.xml.EditingFinished = folder_changed
+    show_defaults()
     win.Show()
     disp.RunLoop()
     win.Hide()
