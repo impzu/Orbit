@@ -17,8 +17,8 @@ again. Orbit automates those steps.
 ## How it works
 1. **Premiere: Export timeline XML.** Orbit writes an XML file (a text description of your timeline) with the
    cuts and speed changes, and without effects, transforms, transitions or adjustment layers.
-2. **Resolve: press Import XML** and pick the file, then press **Relayer**. On a copy of the timeline, Orbit spreads clips across
-   tracks and adds "handles": about a second of extra footage before and after each clip.
+2. **Resolve: press Import XML** and pick the file, then press **Relayer**. On a copy of the timeline, Orbit keeps each clip on its track where it fits,
+   moves it to a neighboring track (or a new one) where it doesn't, and adds "handles": about a second of extra footage before and after each clip.
 3. **Grade** each shot.
 4. **Resolve: Export graded clips.** Every clip is rendered on its own.
 5. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
@@ -110,6 +110,7 @@ mode: the picture should be black.
 | Orbit is missing from Resolve's Scripts menu | Check you have Resolve Studio and 64-bit Python 3 |
 | `ffmpeg not found` | Enter the full path to `ffmpeg.exe` in Premiere's settings and press **Test** |
 | `No clips matched` | Export again from Premiere and import the new XML |
+| The Resolve panel closes by itself | Send `%APPDATA%\Orbit\orbit_log.txt`, which keeps everything the panel logged |
 | Anything that says `STOPPED` | Copy the message from the log into a GitHub issue |
 
 ## What's in this repo

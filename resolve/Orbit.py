@@ -134,18 +134,37 @@ def match_clip(manifest, item, start_frame, track, fps, used):
     return best
 
 
-def plan_tracks(spans):
-    """spans: [(key, start, end)] with end exclusive. Returns {key: lane}, no overlaps in a lane."""
-    ends, lanes = [], {}
-    for key, s, e in sorted(spans, key=lambda x: (x[1], x[2])):
-        for i, last in enumerate(ends):
-            if s >= last:
-                lanes[key], ends[i] = i, e
-                break
+def plan_layout(clips, tracks, next_new):
+    """Pick a track for every clip so that nothing overlaps once handles are added.
+
+    clips: [(key, own_track, start, end)], end exclusive and handles included. tracks: track numbers
+    this kind of clip may use. A clip stays on its own track if it fits, else takes the nearest
+    track with room (above first), else a new track numbered from next_new.
+    Returns ({key: track}, [new track numbers])."""
+    busy = {t: [] for t in tracks}
+    placed, waiting, added = {}, [], []
+
+    def free(t, start, end):
+        return all(end <= a or start >= b for a, b in busy[t])
+
+    def put(key, t, start, end):
+        placed[key] = t
+        busy[t].append((start, end))
+
+    for key, own, start, end in sorted(clips, key=lambda c: (c[1], c[2], c[3])):
+        if free(own, start, end):
+            put(key, own, start, end)
         else:
-            lanes[key] = len(ends)
-            ends.append(e)
-    return lanes
+            waiting.append((key, own, start, end))
+    for key, own, start, end in sorted(waiting, key=lambda c: (c[2], c[1])):
+        near = sorted(busy, key=lambda t: (abs(t - own), t < own))
+        choice = next((t for t in near if free(t, start, end)), None)
+        if choice is None:
+            choice = next_new + len(added)
+            added.append(choice)
+            busy[choice] = []
+        put(key, choice, start, end)
+    return placed, added
 
 
 def extend(item, side, frames):
@@ -208,36 +227,60 @@ def relayer(resolve, cfg, log):
 
     partners = pair_audio(videos, audios)
 
-    def move(item, kind, lane_track):
-        new_start = item.GetStart() + h  # shift everything right so the first clip has room
-        if not item.SetPosition({"trackIndex": lane_track, "startFrame": float(new_start)}, False):
+    # How far each clip will really grow, limited by the media it has.
+    def room(item, head, tail):
+        return (min(head, max(int(item.GetLeftOffset()), 0)), min(tail, max(int(item.GetRightOffset()), 0)))
+
+    pads = {}
+    for it, _ in matched:
+        head, tail = pads[it.GetUniqueId()] = room(it, h, h)
+        for a in partners[it.GetUniqueId()]:
+            pads[a.GetUniqueId()] = room(a, head, tail)
+
+    def spans(entries):
+        out = []
+        for n, (track, it) in entries:
+            head, tail = pads.get(it.GetUniqueId(), (0, 0))
+            out.append((n, track, int(it.GetStart()) + h - head, int(it.GetEnd()) + h + tail))
+        return out
+
+    # Video can use any video track. Audio only moves between tracks of the same type (mono, stereo).
+    targets = []
+    lanes, added = plan_layout(spans(enumerate(videos)), range(1, tl.GetTrackCount("video") + 1),
+                               tl.GetTrackCount("video") + 1)
+    new_tracks = [("video", None)] * len(added)
+    targets += [(it, track, lanes[n]) for n, (track, it) in enumerate(videos)]
+
+    subtypes = {t: tl.GetTrackSubType("audio", t) or "stereo" for t in range(1, tl.GetTrackCount("audio") + 1)}
+    next_new = len(subtypes) + 1
+    for subtype in sorted({subtypes[t] for t, _ in audios}):
+        group = [(n, entry) for n, entry in enumerate(audios) if subtypes[entry[0]] == subtype]
+        lanes, added = plan_layout(spans(group), [t for t in subtypes if subtypes[t] == subtype], next_new)
+        next_new += len(added)
+        new_tracks += [("audio", subtype)] * len(added)
+        targets += [(it, track, lanes[n]) for n, (track, it) in group]
+
+    for kind, subtype in new_tracks:
+        if not (tl.AddTrack(kind, subtype) if subtype else tl.AddTrack(kind)):
+            raise RuntimeError("Could not add a %s track." % kind)
+    log("Added %d video and %d audio tracks." % (sum(k == "video" for k, _ in new_tracks),
+                                                 sum(k == "audio" for k, _ in new_tracks)))
+
+    def move(item, track, start):
+        if not item.SetPosition({"trackIndex": track, "startFrame": float(start)}, False):
             raise RuntimeError("Resolve could not move '%s'. Delete the _relayered timeline and retry." % item.GetName())
 
-    def new_tracks(kind, n, sample=None):
-        first = tl.GetTrackCount(kind) + 1
-        for _ in range(n):
-            ok = tl.AddTrack(kind, sample) if sample else tl.AddTrack(kind)
-            if not ok:
-                raise RuntimeError("Could not add a %s track." % kind)
-        return first
+    # Two passes, so a clip never lands on one that has not moved yet: first park every clip
+    # end to end past the end of the timeline, then bring each one back to its place.
+    starts = [int(it.GetStart()) for it, _, _ in targets]
+    park = max(int(it.GetEnd()) for it, _, _ in targets) + 2 * h
+    for it, track, _ in targets:
+        move(it, track, park)
+        park += int(it.GetDuration()) + 1
+    for (it, _, lane), start in zip(targets, starts):
+        move(it, lane, start + h)  # everything shifts right so the first clip has room
 
-    # Video: every clip (matched or not) goes to fresh lanes, spaced for its handles.
-    lanes = plan_tracks([(n, it.GetStart() - h, it.GetEnd() + h) for n, (_, it) in enumerate(videos)])
-    first_v = new_tracks("video", max(lanes.values()) + 1)
-    for n, (_, it) in enumerate(videos):
-        move(it, "video", first_v + lanes[n])
-
-    # Audio is laid out per track type so mono stays on mono tracks and stereo on stereo.
-    groups = {}
-    for track, a in audios:
-        groups.setdefault(tl.GetTrackSubType("audio", track) or "stereo", []).append(a)
-    for subtype, group in groups.items():
-        lanes = plan_tracks([(n, a.GetStart() - h, a.GetEnd() + h) for n, a in enumerate(group)])
-        first_a = new_tracks("audio", max(lanes.values()) + 1, subtype)
-        for n, a in enumerate(group):
-            move(a, "audio", first_a + lanes[n])
-
-    short = []
+    short, switched_off = [], []
     for it, c in matched:
         head, tail = extend(it, "left", h), extend(it, "right", h)
         audio = partners[it.GetUniqueId()]
@@ -252,13 +295,15 @@ def relayer(resolve, cfg, log):
             for a in audio:
                 a.SetClipEnabled(False)
         if off:
-            log("disabled(%s): %s - grade it anyway" % (off, c["label"]))
+            switched_off.append("%s (%s)" % (c["label"], off))
         it.AddMarker(float(it.GetLeftOffset() + head), "Blue", "orbit", c["label"], 1.0, MARK + json.dumps(data))
         if head < h or tail < h:
             short.append("%s: missing %d head / %d tail frames" % (c["label"], h - head, h - tail))
         if abs(c.get("speed", 1) - 1) > 0.001 or c.get("reversed"):
             log("CHECK SPEED BY EYE: %s should be at %d%%%s" % (c["label"], round(c["speed"] * 100),
                                                                 " reversed" if c.get("reversed") else ""))
+    if switched_off:
+        log("Disabled, but grade them anyway: %s" % ", ".join(switched_off))
     for s in short:
         log("Premiere will fill with reversed frames - " + s)
     for name in unmatched:
@@ -389,6 +434,15 @@ def import_xml(resolve, cfg, log, path):
         log("Next: press Relayer.")
 
 
+def write_log(msg):
+    try:
+        os.makedirs(HOME, exist_ok=True)
+        with open(os.path.join(HOME, "orbit_log.txt"), "a", encoding="utf-8") as f:
+            f.write("%s  %s\n" % (datetime.datetime.now().isoformat(" ", "seconds"), msg))
+    except OSError:
+        pass
+
+
 def show_in_media_pool(project, paths, notes, log):
     """Import the renders into a GRADED bin so the results are visible in Resolve."""
     pool = project.GetMediaPool()
@@ -402,6 +456,17 @@ def show_in_media_pool(project, paths, notes, log):
         if note:
             item.SetMetadata({"Comments": note})
     pool.SetCurrentFolder(previous)
+
+
+class NoSource:
+    """Stands in for clips that have no media pool item (some nests, multicams and generators)."""
+
+    def GetClipProperty(self, key):
+        return ""
+
+
+def source_of(item):
+    return item.GetMediaPoolItem() or NoSource()
 
 
 def effective_preset(preset, mpi):
@@ -435,11 +500,15 @@ def export_clips(resolve, cfg, log):
         raise RuntimeError("No relayered clips found. Run Relayer first.")
 
     # Check every clip can be encoded before rendering any of them.
-    presets = [effective_preset(cfg["preset"], it.GetMediaPoolItem()) for _, it, _ in jobs]
-    formats = [pick_format(project, p, it.GetMediaPoolItem()) for p, (_, it, _) in zip(presets, jobs)]
+    presets = [effective_preset(cfg["preset"], source_of(it)) for _, it, _ in jobs]
+    formats = [pick_format(project, p, source_of(it)) for p, (_, it, _) in zip(presets, jobs)]
     swapped = sum(p != cfg["preset"] for p in presets)
     if swapped:
         log("%d raw or nested clips cannot use 'Original' and will export as ProRes 422 HQ." % swapped)
+
+    unlinked = [by_id[info["id"]]["label"] for _, it, info in jobs if not it.GetMediaPoolItem()]
+    if unlinked:
+        log("No source file in Resolve, so check these renders: %s" % ", ".join(unlinked))
 
     counts = {k: tl.GetTrackCount(k) for k in ("video", "audio")}
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
@@ -466,7 +535,7 @@ def export_clips(resolve, cfg, log):
             if os.path.exists(os.path.join(folder, name + "." + ext)):
                 raise RuntimeError("%s.%s already exists. Keep {name} and {version} in the naming template." % (name, ext))
 
-            mpi = it.GetMediaPoolItem()
+            mpi = source_of(it)
             if not project.SetCurrentRenderFormatAndCodec(fmt, codec):
                 raise RuntimeError("Resolve rejected format %s / %s." % (fmt, codec))
             settings = {"SelectAllFrames": False, "MarkIn": start, "MarkOut": end - 1,
@@ -620,6 +689,7 @@ def main(resolve, fusion, bmd):
         ui_items["themeLabel"].Text = "Theme color (Default)"
 
     def log(msg):
+        write_log(msg)
         ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
 
     def gather():
