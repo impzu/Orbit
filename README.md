@@ -96,7 +96,8 @@ mode: the picture should be black.
 - **Effects** are re-applied using undocumented Premiere scripting. Check masks, curves and third-party effects.
 - **Nests, multicam and merged clips** are included but are the least tested.
 - **J and L cuts:** audio that does not start with its picture stays on the timeline unchanged.
-- **Left out:** titles, graphics, black video, color mattes and adjustment layers. The log lists each one.
+- **Black video** is sent as a black file Orbit makes with ffmpeg. It is not graded, and Premiere keeps your original.
+- **Left out:** titles, graphics, color mattes and adjustment layers. The log lists each one.
 - **New grade versions:** import again from your original timeline; clips already nested are skipped.
 - Keep the small `.orbit.json` file beside each graded clip. Premiere reads it.
 

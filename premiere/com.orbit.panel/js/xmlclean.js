@@ -70,8 +70,46 @@
     return !!full && !!kid(full, 'pathurl');
   }
 
+  function add(doc, parent, tag, text) {
+    var e = parent.appendChild(doc.createElement(tag));
+    if (text !== undefined) e.textContent = String(text);
+    return e;
+  }
+  /* black: {path, name, width, height, frames, clips: [{track, startFrame, endFrame, disabled}]} */
+  function addBlack(doc, seq, black) {
+    var video = kid(kid(seq, 'media'), 'video'), rate = kid(seq, 'rate'), defined = false;
+    black.clips.forEach(function (b, i) {
+      while (kids(video, 'track').length < b.track) add(doc, video, 'track');
+      var track = kids(video, 'track')[b.track - 1], length = b.endFrame - b.startFrame;
+      var clip = doc.createElement('clipitem');
+      clip.setAttribute('id', 'orbit-black-' + (i + 1));
+      add(doc, clip, 'name', black.name);
+      add(doc, clip, 'enabled', (b.disabled || '').indexOf('V') < 0 ? 'TRUE' : 'FALSE');
+      add(doc, clip, 'duration', black.frames);
+      clip.appendChild(rate.cloneNode(true));
+      add(doc, clip, 'start', b.startFrame);
+      add(doc, clip, 'end', b.endFrame);
+      add(doc, clip, 'in', 0);
+      add(doc, clip, 'out', length);
+      var file = add(doc, clip, 'file');
+      file.setAttribute('id', 'orbit-black-file');
+      if (!defined) {
+        defined = true;
+        add(doc, file, 'name', black.name);
+        add(doc, file, 'pathurl', 'file://localhost/' + encodeURI(black.path.replace(/\\/g, '/').replace(/^\//, '')).replace(/#/g, '%23'));
+        file.appendChild(rate.cloneNode(true));
+        add(doc, file, 'duration', black.frames);
+        var size = add(doc, add(doc, add(doc, file, 'media'), 'video'), 'samplecharacteristics');
+        add(doc, size, 'width', black.width);
+        add(doc, size, 'height', black.height);
+      }
+      var later = kids(track, 'clipitem').filter(function (c) { return num(c, 'start') > b.startFrame; })[0];
+      track.insertBefore(clip, later || null);
+    });
+  }
+
   /* keep: [{track: 1-based video track, startFrame, disabled: ''|'V'|'A'|'A&V'}] */
-  function cleanXml(text, keep, Parser, Serializer) {
+  function cleanXml(text, keep, Parser, Serializer, black) {
     var doc = new Parser().parseFromString(text, 'text/xml');
     if (doc.getElementsByTagName('parsererror').length) throw new Error('Premiere wrote XML that could not be read.');
     var top = doc.getElementsByTagName('sequence')[0];
@@ -120,6 +158,7 @@
       if (r && removedIds[r.textContent]) drop(l);
     });
     restore(doc, 'file', files);
+    if (black && black.clips.length) addBlack(doc, top, black);
     return new Serializer().serializeToString(doc);
   }
   root.cleanXml = cleanXml;

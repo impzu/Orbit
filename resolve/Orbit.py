@@ -191,7 +191,12 @@ def relayer(resolve, cfg, log):
     matched, used, unmatched = [], set(), []
     for track, it in videos:
         c = match_clip(manifest, it, origin, track, fps, used)
-        if c:
+        if item_key(it).startswith("orbit_black"):
+            t = (it.GetStart() - origin) / fps
+            if any(b["disabled"] and abs(b["startFrame"] / fps - t) <= 1.5 / fps and b["track"] == track
+                   for b in manifest.get("black", [])):
+                it.SetClipEnabled(False)
+        elif c:
             used.add(c["id"])
             matched.append((it, c))
         else:

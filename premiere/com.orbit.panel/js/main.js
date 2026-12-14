@@ -108,7 +108,17 @@
       if (res.clips.slice(0, i).some(function (p) { return p.id === c.id; })) c.id += '|' + stamp + i;
     });
     var keep = res.clips.map(function (c) { return { track: c.track, startFrame: Math.round(c.start * res.fps), disabled: c.disabled }; });
-    var xml = window.cleanXml(fs.readFileSync(raw, 'utf8'), keep, DOMParser, XMLSerializer);
+    var black = { clips: res.black.map(function (b) {
+      return { track: b.track, startFrame: Math.round(b.start * res.fps), endFrame: Math.round(b.end * res.fps), disabled: b.disabled };
+    }) };
+    if (black.clips.length) {
+      black.frames = Math.max.apply(null, black.clips.map(function (b) { return b.endFrame - b.startFrame; }));
+      black.width = res.width;
+      black.height = res.height;
+      black.path = window.Handles.makeBlack(cfg.ffmpeg, dirs.xml, res.width, res.height, res.fps, black.frames);
+      black.name = path.basename(black.path);
+    }
+    var xml = window.cleanXml(fs.readFileSync(raw, 'utf8'), keep, DOMParser, XMLSerializer, black);
     var out = path.join(dirs.xml, res.timeline.replace(/[<>:"\/\\|?*]/g, '_') + '_for_resolve.xml');
     var doc = new DOMParser().parseFromString(xml, 'text/xml'), video = doc.getElementsByTagName('video');
     var sequenceVideo = Array.prototype.filter.call(video, function (v) { return v.parentNode.nodeName === 'media' && v.parentNode.parentNode.nodeName === 'sequence'; })[0];
@@ -116,10 +126,12 @@
     Array.prototype.forEach.call(sequenceVideo ? sequenceVideo.childNodes : [], function (track) {
       Array.prototype.forEach.call(track.childNodes, function (c) { if (c.nodeName === 'clipitem') kept++; });
     });
-    if (kept !== res.clips.length) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + res.clips.length + '. Nothing was exported.');
+    var expected = res.clips.length + res.black.length;
+    if (kept !== expected) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + expected + '. Nothing was exported.');
     fs.writeFileSync(out, xml);
-    fs.writeFileSync(path.join(dirs.xml, 'orbit_clips.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips }, null, 2));
+    fs.writeFileSync(path.join(dirs.xml, 'orbit_clips.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips, black: black.clips }, null, 2));
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
+    if (res.black.length) log(res.black.length + ' black video clips included.');
     var offCount = res.clips.filter(function (c) { return c.disabled; }).length;
     if (offCount) log(offCount + ' of these are disabled. Grade them too; they come back disabled.');
     log('Exported ' + res.clips.length + ' clips.\nImport this into Resolve: ' + out, 'ok');

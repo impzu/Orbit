@@ -42,6 +42,19 @@
     return out;
   }
 
+  /* A black ProRes file matching the timeline, long enough for the longest black clip. */
+  function makeBlack(ffmpeg, folder, width, height, fps, frames) {
+    var whole = Math.round(fps * 1001 / 1000);
+    var rate = Math.abs(fps - Math.round(fps)) < 0.001 ? String(Math.round(fps)) : (whole * 1000) + '/1001';
+    var out = path.join(folder, 'orbit_black_' + width + 'x' + height + '_' + rate.replace('/', '-') + '_' + frames + '.mov');
+    if (fs.existsSync(out) && fs.statSync(out).size > 0) return out;
+    var r = cp.spawnSync(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=' + width + 'x' + height + ':r=' + rate,
+      '-frames:v', String(frames), '-c:v', 'prores_ks', '-profile:v', '0', '-pix_fmt', 'yuv422p10le',
+      '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', out], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error('Could not make the black video. Check ffmpeg in Settings. ' + (r.stderr || ''));
+    return out;
+  }
+
   /* Returns paths and positions (seconds inside the nest) for one graded clip. */
   function buildPieces(cfg, graded, data, buffer) {
     var fps = data.fps, want = Math.round(buffer * fps), src = path.join(graded, data.file);
@@ -63,7 +76,7 @@
     piece('TAIL', want - tail, (want + data.bodyFrames + tail) / fps, false);
     return out;
   }
-  var api = { latestGraded: latestGraded, makeReverse: makeReverse, buildPieces: buildPieces };
+  var api = { makeBlack: makeBlack, latestGraded: latestGraded, makeReverse: makeReverse, buildPieces: buildPieces };
   root.Handles = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : this);
