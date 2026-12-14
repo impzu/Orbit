@@ -600,7 +600,8 @@ def main(resolve, fusion, bmd):
 
     def browse(key):
         def handler(ev):
-            chosen = fusion.RequestDir()
+            os.makedirs(PROJECTS, exist_ok=True)
+            chosen = fusion.RequestDir(PROJECTS)
             if chosen:
                 ui_items[key].Text = str(chosen)
         return handler

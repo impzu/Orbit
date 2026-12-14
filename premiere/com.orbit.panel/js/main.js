@@ -199,7 +199,9 @@
   document.querySelectorAll('.browse').forEach(function (b) {
     b.onclick = function () {
       var id = b.getAttribute('data-for');
-      var r = window.cep.fs.showOpenDialogEx(false, true, 'Choose a folder', $(id).value);
+      var start = path.join(window.OrbitPaths.home, 'projects');
+      fs.mkdirSync(start, { recursive: true });
+      var r = window.cep.fs.showOpenDialogEx(false, true, 'Choose a folder', start);
       if (r && r.data && r.data.length) $(id).value = r.data[0];
       showDefaults();
     };
