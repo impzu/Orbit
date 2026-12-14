@@ -37,6 +37,7 @@
     css.setProperty('--tint', 'rgba(' + c + ',.28)');
     css.setProperty('--tint2', 'rgba(' + c + ',.16)');
     $('theme').value = hex;
+    $('themeLabel').textContent = hex.toLowerCase() === SWATCHES[0] ? 'Theme color (Default)' : 'Theme color';
     $('hue').value = hueOf(hex);
     Array.prototype.forEach.call($('swatches').children, function (s) { s.classList.toggle('on', s.title === hex.toLowerCase()); });
   }
@@ -171,7 +172,7 @@
   $('buffer').oninput = strip;
   SWATCHES.forEach(function (hex) {
     var b = document.createElement('button');
-    b.className = hex === SWATCHES[0] ? 'swatch default' : 'swatch';
+    b.className = 'swatch';
     b.title = hex;
     b.setAttribute('aria-label', 'Theme ' + hex);
     b.style.background = hex;

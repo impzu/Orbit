@@ -407,7 +407,7 @@ def export_clips(resolve, cfg, log):
     log("Done. %d clips exported to %s" % (done, folder))
 
 
-THEMES = [("Violet (default)", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), ("Orange", "#ff8a5b"),
+THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), ("Orange", "#ff8a5b"),
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
@@ -481,7 +481,8 @@ def main(resolve, fusion, bmd):
                     text("You can use {name} {version} {timeline} {date}"),
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
                     text("", ID="note"),
-                    row("Theme color", ui.ComboBox({"ID": "swatch"}), field("theme")),
+                    ui.HGroup({"Weight": 0}, [ui.Label({"ID": "themeLabel", "Text": "Theme color", "MinimumSize": [150, 0], "Weight": 0}),
+                                               ui.ComboBox({"ID": "swatch"}), field("theme")]),
                     button("save", "Save settings")])]),
             ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
                          "PlaceholderText": "Results and warnings show up here."}),
@@ -499,6 +500,8 @@ def main(resolve, fusion, bmd):
     codes = [code for _, code in THEMES]
     saved = cfg["theme"].lower()
     ui_items["swatch"].CurrentIndex = codes.index(saved) if saved in codes else len(codes)
+    if saved == DEFAULTS["theme"]:
+        ui_items["themeLabel"].Text = "Theme color (Default)"
 
     def log(msg):
         ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
@@ -513,12 +516,18 @@ def main(resolve, fusion, bmd):
             raise RuntimeError("Buffer must be a number of seconds.")
         save_config(cfg)
         win.StyleSheet = style_for(cfg["theme"])
+        ui_items["themeLabel"].Text = "Theme color (Default)" if cfg["theme"].lower() == DEFAULTS["theme"] else "Theme color"
+
+    def label_theme(code):
+        default = code.lower() == DEFAULTS["theme"]
+        ui_items["themeLabel"].Text = "Theme color (Default)" if default else "Theme color"
 
     def theme_changed(ev):
         i = ui_items["swatch"].CurrentIndex
         if i < len(THEMES):
             ui_items["theme"].Text = THEMES[i][1]
             win.StyleSheet = style_for(THEMES[i][1])
+        label_theme(ui_items["theme"].Text)
 
     def run(fn):
         def handler(ev):

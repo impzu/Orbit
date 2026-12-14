@@ -38,8 +38,6 @@ progress:not([value]),progress[value="0"]{visibility:hidden}
 .swatch{width:24px;height:24px;border-radius:50%;border:2px solid var(--bg);box-shadow:0 0 0 1px var(--line);cursor:pointer;padding:0}
 .swatch.on{box-shadow:0 0 0 2px var(--text)}
 .divider{width:1px;height:18px;align-self:center;background:#6a6a6a;margin:0 2px}
-.swatch.default{box-shadow:0 0 0 2px #ffc83d}
-.swatch.default.on{box-shadow:0 0 0 2px #ffc83d,0 0 0 4px var(--text)}
 #hue{-webkit-appearance:none;width:100%;height:12px;border:0;border-radius:6px;padding:0;margin:0 0 8px;background:linear-gradient(90deg,#ff6b6b,#ffe66b,#6bff6b,#6bffff,#6b6bff,#ff6bff,#ff6b6b)}
 #hue::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #111}
 .banner{display:block;width:100%;max-width:440px;margin:0 auto 18px;border-radius:8px}
@@ -63,7 +61,7 @@ progress:not([value]),progress[value="0"]{visibility:hidden}
   <label for="graded">Graded footage folder (blank uses GRADED inside the exchange folder)</label><div class="row"><input id="graded"><button class="btn browse" data-for="graded">Browse</button></div>
   <label for="ffmpeg">ffmpeg</label><div class="row"><input id="ffmpeg"><button class="btn" id="testFfmpeg">Test</button></div>
   <label for="bin">Bin for nests</label><input id="bin">
-  <label for="theme">Theme color</label>
+  <label for="theme" id="themeLabel">Theme color</label>
   <div class="swatches" id="swatches"></div>
   <input type="range" id="hue" min="0" max="359" aria-label="Theme color hue">
   <input id="theme" spellcheck="false" maxlength="7">
