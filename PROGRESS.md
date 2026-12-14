@@ -10,6 +10,8 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 
 - [x] Theme color picker in both panels
 
+- [x] Renamed to Orbit; logo in assets/
+
 ## Not yet confirmed in the real apps
 - Premiere nesting and effect copy (tested only against a mock)
 - Resolve Relayer and export (tested only against a mock)

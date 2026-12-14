@@ -13,7 +13,7 @@
       <CEFCommandLine><Parameter>--enable-nodejs</Parameter><Parameter>--mixed-context</Parameter></CEFCommandLine>
     </Resources>
     <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
-    <UI><Type>Panel</Type><Menu>Color Roundtrip</Menu>
+    <UI><Type>Panel</Type><Menu>Orbit</Menu>
       <Geometry><Size><Width>420</Width><Height>600</Height></Size></Geometry></UI>
   </DispatchInfo></Extension></DispatchInfoList>
 </ExtensionManifest>

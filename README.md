@@ -1,4 +1,7 @@
-# Color Roundtrip (first build, not yet run inside Premiere or Resolve)
+# Orbit.
+![Orbit logo](assets/orbit-logo.png)
+
+Color roundtrip between Premiere Pro and DaVinci Resolve (early build, Resolve side not yet tested)
 
 ## Get updates
 `git clone https://github.com/impzu/ColorsRoundtrip` once, then `git pull` after each fix.
@@ -7,8 +10,8 @@ Run the installer again after every pull.
 ## Install
 Needs: Windows, Premiere 26, DaVinci Resolve **Studio 21.2 or newer**, Python 3 (64-bit), ffmpeg.
 - Windows: right-click `install_windows.bat` > Run as administrator. ffmpeg: `winget install ffmpeg`.
-- Premiere: Window > Extensions > Color Roundtrip.
-- Resolve: Workspace > Scripts > Utility > Color Roundtrip.
+- Premiere: Window > Extensions > Orbit.
+- Resolve: Workspace > Scripts > Utility > Orbit.
 
 ## Settings
 Both panels: same **exchange folder** and same **buffer**. In Premiere, if ffmpeg is not found, enter its full path.

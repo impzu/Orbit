@@ -1,5 +1,5 @@
-"""Color Roundtrip - DaVinci Resolve Studio panel (Relayer + per-clip export).
-Run from Workspace > Scripts > Utility > Color Roundtrip.
+"""Orbit - DaVinci Resolve Studio panel (Relayer + per-clip export).
+Run from Workspace > Scripts > Utility > Orbit.
 """
 import datetime, json, os, re, time
 
@@ -451,7 +451,7 @@ def main(resolve, fusion, bmd):
     def button(ident, label):
         return ui.Button({"ID": ident, "Text": label, "Weight": 0})
 
-    win = disp.AddWindow({"ID": "crt", "WindowTitle": "Color Roundtrip", "Geometry": [200, 200, 660, 620],
+    win = disp.AddWindow({"ID": "crt", "WindowTitle": "Orbit", "Geometry": [200, 200, 660, 620],
                           "StyleSheet": style_for(cfg["theme"])},
         ui.VGroup({"Spacing": 10}, [
             ui.TabBar({"ID": "tabs", "Weight": 0}),

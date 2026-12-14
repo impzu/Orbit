@@ -5,6 +5,7 @@ xcopy /E /I /Y "%HERE%premiere\com.colorroundtrip.panel" "%APPDATA%\Adobe\CEP\ex
 for %%v in (11 12) do reg add "HKCU\Software\Adobe\CSXS.%%v" /v PlayerDebugMode /t REG_SZ /d 1 /f
 set "DEST=%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Fusion\Scripts\Utility"
 if not exist "%DEST%" mkdir "%DEST%"
-copy /Y "%HERE%resolve\Color Roundtrip.py" "%DEST%\"
+del /Q "%DEST%\Color Roundtrip.py" 2>nul
+copy /Y "%HERE%resolve\Orbit.py" "%DEST%\"
 echo Done. Restart Premiere and Resolve.
 pause
