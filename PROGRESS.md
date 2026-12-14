@@ -8,6 +8,8 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 - [x] Carry disabled(V|A|A&V) through Resolve and apply it to the nests in Premiere
 - [x] Raw sources (.braw) fall back to ProRes 422 HQ under "Original"
 
+- [x] Theme color picker in both panels
+
 ## Not yet confirmed in the real apps
 - Premiere nesting and effect copy (tested only against a mock)
 - Resolve Relayer and export (tested only against a mock)

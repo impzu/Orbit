@@ -6,7 +6,7 @@ import datetime, json, os, re, time
 CONFIG = os.path.join(os.path.expanduser("~"), ".color_roundtrip_resolve.json")
 MARK = "crt:"  # prefix of the marker data that identifies a relayered clip
 DEFAULTS = {"buffer": "1.0", "exchange": "", "export": "",
-            "template": "COLOR_{name}_v{version}", "preset": "Original"}
+            "template": "COLOR_{name}_v{version}", "preset": "Original", "theme": "#7b8cff"}
 RAW = ("braw", "r3d", "ari", "arx", "crm", "nev")
 PRESETS = ["Original", "QuickTime/H.264", "ProRes 422 HQ"]
 
@@ -407,6 +407,19 @@ def export_clips(resolve, cfg, log):
     log("Done. %d clips exported to %s" % (done, folder))
 
 
+THEMES = [("Violet", "#7b8cff"), ("Blue", "#4cc2ff"), ("Teal", "#3fd0a4"), ("Green", "#9bd65b"),
+          ("Gold", "#f2c14e"), ("Orange", "#ff8a5b"), ("Pink", "#ff6b8a"), ("Purple", "#c18cff")]
+
+
+def style_for(accent):
+    """Stylesheet with the chosen accent, keeping button text readable."""
+    if not re.match(r"#[0-9a-fA-F]{6}$", accent):
+        accent = DEFAULTS["theme"]
+    r, g, b = (int(accent[i:i + 2], 16) for i in (1, 3, 5))
+    ink = "#111111" if 0.299 * r + 0.587 * g + 0.114 * b > 140 else "#ffffff"
+    return STYLE.replace("ACCENT", accent).replace("INK", ink)
+
+
 PRESET_NOTES = {
     "Original": "Matches each source's codec and size. Stops if Resolve can't do that without losing quality.",
     "QuickTime/H.264": "Smaller files. 8-bit on most computers.",
@@ -416,7 +429,7 @@ STYLE = """
 QWidget { color: #dcdcdc; font-size: 13px; }
 QPushButton { background: #2f2f33; border: 1px solid #46464c; border-radius: 4px; padding: 7px 14px; }
 QPushButton:hover { border-color: #77777f; }
-QPushButton#relayer, QPushButton#export, QPushButton#save { background: #7b8cff; border-color: #7b8cff; color: #10122a; font-weight: bold; }
+QPushButton#relayer, QPushButton#export, QPushButton#save { background: ACCENT; border-color: ACCENT; color: INK; font-weight: bold; }
 QLineEdit, QTextEdit, QComboBox { background: #161618; border: 1px solid #3a3a40; border-radius: 4px; padding: 5px; }
 """
 
@@ -439,7 +452,7 @@ def main(resolve, fusion, bmd):
         return ui.Button({"ID": ident, "Text": label, "Weight": 0})
 
     win = disp.AddWindow({"ID": "crt", "WindowTitle": "Color Roundtrip", "Geometry": [200, 200, 660, 620],
-                          "StyleSheet": STYLE},
+                          "StyleSheet": style_for(cfg["theme"])},
         ui.VGroup({"Spacing": 10}, [
             ui.TabBar({"ID": "tabs", "Weight": 0}),
             ui.Stack({"ID": "stack", "Weight": 0}, [
@@ -458,6 +471,7 @@ def main(resolve, fusion, bmd):
                     text("You can use {name} {version} {timeline} {date}"),
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
                     text("", ID="note"),
+                    row("Theme color", ui.ComboBox({"ID": "swatch"}), field("theme")),
                     button("save", "Save settings")])]),
             ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
                          "PlaceholderText": "Results and warnings show up here."}),
@@ -469,12 +483,18 @@ def main(resolve, fusion, bmd):
         ui_items["preset"].AddItem(p)
     ui_items["preset"].CurrentText = cfg["preset"]
     ui_items["note"].Text = PRESET_NOTES.get(cfg["preset"], "")
+    for name, _ in THEMES:
+        ui_items["swatch"].AddItem(name)
+    ui_items["swatch"].AddItem("Custom (type a hex code)")
+    codes = [code for _, code in THEMES]
+    saved = cfg["theme"].lower()
+    ui_items["swatch"].CurrentIndex = codes.index(saved) if saved in codes else len(codes)
 
     def log(msg):
         ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
 
     def gather():
-        for k in ("buffer", "exchange", "export", "template"):
+        for k in ("buffer", "exchange", "export", "template", "theme"):
             cfg[k] = ui_items[k].Text.strip()
         cfg["preset"] = ui_items["preset"].CurrentText
         try:
@@ -482,6 +502,13 @@ def main(resolve, fusion, bmd):
         except ValueError:
             raise RuntimeError("Buffer must be a number of seconds.")
         save_config(cfg)
+        win.StyleSheet = style_for(cfg["theme"])
+
+    def theme_changed(ev):
+        i = ui_items["swatch"].CurrentIndex
+        if i < len(THEMES):
+            ui_items["theme"].Text = THEMES[i][1]
+            win.StyleSheet = style_for(THEMES[i][1])
 
     def run(fn):
         def handler(ev):
@@ -511,6 +538,7 @@ def main(resolve, fusion, bmd):
 
     win.On.tabs.CurrentChanged = switch
     win.On.preset.CurrentIndexChanged = preset_changed
+    win.On.swatch.CurrentIndexChanged = theme_changed
     win.On.relayer.Clicked = run(relayer)
     win.On.export.Clicked = run(export_clips)
     win.On.save.Clicked = run(None)

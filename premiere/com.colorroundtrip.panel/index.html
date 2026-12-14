@@ -1,7 +1,7 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Color Roundtrip</title>
 <style>
-:root{--bg:#1d1d1d;--raise:#272727;--line:#3a3a3a;--text:#dcdcdc;--dim:#949494;--go:#7b8cff;--real:#5d646f;--warn:#e5b457;--bad:#ff7b72;--ok:#6fcf8e}
+:root{--bg:#1d1d1d;--raise:#272727;--line:#3a3a3a;--text:#dcdcdc;--dim:#949494;--go:#7b8cff;--on-go:#10122a;--tint:rgba(123,140,255,.28);--tint2:rgba(123,140,255,.16);--real:#5d646f;--warn:#e5b457;--bad:#ff7b72;--ok:#6fcf8e}
 *{box-sizing:border-box}
 body{font:12px/1.5 "Source Sans 3","Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:0 14px 14px;height:100vh;display:flex;flex-direction:column}
 nav,section,progress{flex:none}
@@ -18,7 +18,7 @@ h2{font-size:13px;font-weight:600;margin:1px 0 2px}
 p{margin:0 0 8px;color:var(--dim)}
 button.btn{font:inherit;color:var(--text);background:var(--raise);border:1px solid var(--line);border-radius:4px;padding:7px 12px;cursor:pointer;margin:0 6px 6px 0}
 button.btn:hover{border-color:#666}
-button.primary{background:var(--go);border-color:var(--go);color:#10122a;font-weight:600}
+button.primary{background:var(--go);border-color:var(--go);color:var(--on-go);font-weight:600}
 button:focus-visible,input:focus-visible{outline:2px solid var(--go);outline-offset:2px}
 button:disabled{opacity:.4;cursor:default}
 label{display:block;margin:12px 0 4px}
@@ -27,13 +27,18 @@ input{font:inherit;background:#141414;color:var(--text);border:1px solid var(--l
 /* the clip strip: what one nest will contain */
 .strip{display:flex;height:30px;margin:8px 0 4px;border-radius:4px;overflow:hidden;font-size:11px;text-align:center;line-height:30px;white-space:nowrap}
 .strip span{overflow:hidden}
-.handle{flex:1;background:repeating-linear-gradient(135deg,#34385a 0 5px,#2a2d48 5px 10px)}
+.handle{flex:1;background:repeating-linear-gradient(135deg,var(--tint) 0 5px,var(--tint2) 5px 10px)}
 .body{flex:3;background:var(--real)}
 progress{width:100%;height:4px;margin:2px 0 6px;accent-color:var(--go)}
 progress:not([value]),progress[value="0"]{visibility:hidden}
 #log{background:#141414;border-radius:4px;padding:8px 10px;margin:0;flex:1 1 0;min-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.6 Consolas,Menlo,monospace}
 #log:empty:before{content:"Results and warnings show up here.";color:var(--dim)}
 #log .warn{color:var(--warn)}#log .bad{color:var(--bad)}#log .ok{color:var(--ok)}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.swatch{width:24px;height:24px;border-radius:50%;border:2px solid var(--bg);box-shadow:0 0 0 1px var(--line);cursor:pointer;padding:0}
+.swatch.on{box-shadow:0 0 0 2px var(--text)}
+#hue{-webkit-appearance:none;width:100%;height:12px;border:0;border-radius:6px;padding:0;margin:0 0 8px;background:linear-gradient(90deg,#ff6b6b,#ffe66b,#6bff6b,#6bffff,#6b6bff,#ff6bff,#ff6b6b)}
+#hue::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #111}
 </style></head><body>
 <nav><button class="tab on" data-t="main">Roundtrip</button><button class="tab" data-t="settings">Settings</button></nav>
 <section id="main" class="on">
@@ -53,6 +58,10 @@ progress:not([value]),progress[value="0"]{visibility:hidden}
   <label for="graded">Graded footage folder (blank uses GRADED inside the exchange folder)</label><div class="row"><input id="graded"><button class="btn browse" data-for="graded">Browse</button></div>
   <label for="ffmpeg">ffmpeg</label><div class="row"><input id="ffmpeg"><button class="btn" id="testFfmpeg">Test</button></div>
   <label for="bin">Bin for nests</label><input id="bin">
+  <label for="theme">Theme color</label>
+  <div class="swatches" id="swatches"></div>
+  <input type="range" id="hue" min="0" max="359" aria-label="Theme color hue">
+  <input id="theme" spellcheck="false" maxlength="7">
   <p style="margin-top:12px"><button class="btn primary run" id="save">Save settings</button></p>
 </section>
 <progress id="progress" max="1" value="0"></progress>

@@ -1,7 +1,7 @@
 (function () {
   var fs = require('fs'), path = require('path'), os = require('os');
   var CONFIG = path.join(os.homedir(), '.color_roundtrip_premiere.json');
-  var cfg = { buffer: '1.0', exchange: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS' };
+  var cfg = { buffer: '1.0', exchange: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff' };
   try { var saved = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); for (var k in saved) cfg[k] = saved[k]; } catch (e) {}
   var $ = function (id) { return document.getElementById(id); };
   Object.keys(cfg).forEach(function (k) { $(k).value = cfg[k]; });
@@ -11,6 +11,39 @@
     if (kind) line.className = kind;
     $('log').appendChild(line);
     $('log').scrollTop = $('log').scrollHeight;
+  }
+  var SWATCHES = ['#7b8cff', '#4cc2ff', '#3fd0a4', '#9bd65b', '#f2c14e', '#ff8a5b', '#ff6b8a', '#c18cff'];
+  function rgb(hex) { return [1, 3, 5].map(function (i) { return parseInt(hex.substr(i, 2), 16); }); }
+  function hueColor(h) {  // saturation 80%, lightness 68%
+    function ch(n) {
+      var k = (n + h / 30) % 12, v = 0.68 - 0.256 * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+      return ('0' + Math.round(v * 255).toString(16)).slice(-2);
+    }
+    return '#' + ch(0) + ch(8) + ch(4);
+  }
+  function hueOf(hex) {
+    var c = rgb(hex), max = Math.max.apply(null, c), d = max - Math.min.apply(null, c);
+    if (!d) return 0;
+    var h = max === c[0] ? (c[1] - c[2]) / d : max === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
+    return Math.round((h * 60 + 360) % 360);
+  }
+  function theme(hex) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
+    var c = rgb(hex), light = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 140;
+    var css = document.documentElement.style;
+    css.setProperty('--go', hex);
+    css.setProperty('--on-go', light ? '#111' : '#fff');
+    css.setProperty('--tint', 'rgba(' + c + ',.28)');
+    css.setProperty('--tint2', 'rgba(' + c + ',.16)');
+    $('theme').value = hex;
+    $('hue').value = hueOf(hex);
+    Array.prototype.forEach.call($('swatches').children, function (s) { s.classList.toggle('on', s.title === hex.toLowerCase()); });
+  }
+  // Picking a color applies and saves it straight away, without touching the other fields.
+  function pick(hex) {
+    theme(hex);
+    cfg.theme = hex;
+    fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
   }
   function strip() {
     var b = parseFloat($('buffer').value);
@@ -135,6 +168,19 @@
     };
   });
   $('buffer').oninput = strip;
+  SWATCHES.forEach(function (hex) {
+    var b = document.createElement('button');
+    b.className = 'swatch';
+    b.title = hex;
+    b.setAttribute('aria-label', 'Theme ' + hex);
+    b.style.background = hex;
+    b.onclick = function () { pick(hex); };
+    $('swatches').appendChild(b);
+  });
+  $('hue').oninput = function () { theme(hueColor(Number($('hue').value))); };
+  $('hue').onchange = function () { pick($('theme').value); };
+  $('theme').onchange = function () { if (/^#[0-9a-f]{6}$/i.test($('theme').value)) pick($('theme').value); else theme(cfg.theme); };
+  theme(cfg.theme);
   strip();
   document.querySelectorAll('.tab').forEach(function (t) {
     t.onclick = function () {
