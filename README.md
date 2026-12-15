@@ -99,6 +99,8 @@ mode: the picture should be black.
 - **Nests, multicam and merged clips** are included but are the least tested.
 - **J and L cuts:** audio that does not start with its picture stays on the timeline unchanged.
 - **Black video** is sent as a black file Orbit makes with ffmpeg. It is not graded, and Premiere keeps your original.
+- **Stereo audio:** Premiere's XML makes Resolve show each stereo clip twice, on two mono tracks. **Import XML**
+  rejoins them into one stereo clip and says how many.
 - **Still images** are graded and exported too, as ProRes 4444 so transparent areas stay transparent.
 - **Left out:** titles, graphics, color mattes and adjustment layers. The log lists each one.
 - **New grade versions:** import again from your original timeline; clips already nested are skipped.

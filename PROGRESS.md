@@ -25,6 +25,8 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 - [x] User confirmed Import XML and Relayer in real Resolve
 - [x] Export: renders stills as ProRes 4444 with alpha, sets render settings in groups, carries on past a failed clip
 - [ ] User to confirm Export in real Resolve
+- [x] Import XML rejoins stereo clips that arrive as two mono copies
+- [ ] User to confirm stereo rejoin in real Resolve
 - [ ] Speed changes are lost by scripted XML import (offer: write OTIO for Resolve instead)
 
 ## Not yet confirmed in the real apps

@@ -2,6 +2,7 @@
 Run from Workspace > Scripts > Utility > Orbit.
 """
 import datetime, json, os, re, time
+from xml.etree import ElementTree
 
 HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"), "Orbit")
 PROJECTS = os.path.join(HOME, "projects")
@@ -385,6 +386,93 @@ def default_video_folder(cfg, timeline_name, project_name):
     return graded_folder(blank, manifest)
 
 
+def stereo_sources(text):
+    """File names Premiere had on stereo tracks. Its XML writes each of those tracks twice."""
+    try:
+        root = ElementTree.fromstring(text)
+    except ElementTree.ParseError:
+        return set()
+    names = {f.get("id"): f.findtext("name") for f in root.iter("file") if f.findtext("name")}
+    found = set()
+    for track in root.iter("track"):
+        if track.get("premiereTrackType") == "Stereo":
+            for f in track.iter("file"):
+                name = names.get(f.get("id"))
+                if name:
+                    found.add(name.lower())
+    return found
+
+
+def merge_stereo(project, tl, text, log):
+    """Turn each pair of mono copies of a stereo clip back into one stereo clip."""
+    wanted = stereo_sources(text)
+    if not wanted:
+        return
+    pool, fps = project.GetMediaPool(), timeline_fps(tl)
+
+    def key(item):
+        return (media_path(item), int(item.GetStart()), int(item.GetDuration()), int(item.GetLeftOffset()))
+
+    def contents(t):
+        return list(tl.GetItemListInTrack("audio", t) or [])
+
+    videos = [it for _, it in items(tl, "video")]
+    merged, kept, emptied = 0, [], []
+    track, last = 1, tl.GetTrackCount("audio")
+    while track < last:
+        if any(tl.GetTrackSubType("audio", t) != "mono" for t in (track, track + 1)):
+            track += 1
+            continue
+        below = {key(i): i for i in contents(track + 1)}
+        pairs = [(a, below[key(a)]) for a in contents(track)
+                 if key(a) in below and base(media_path(a)) in wanted
+                 and str(a.GetMediaPoolItem().GetClipProperty("Audio Ch")) == "2"]
+        if not pairs:
+            track += 1
+            continue
+        if not tl.AddTrack("audio", "stereo"):
+            raise RuntimeError("Could not add a stereo track.")
+        target = tl.GetTrackCount("audio")
+        for a, b in pairs:
+            path, start, duration, left = key(a)
+            mpi = a.GetMediaPoolItem()
+            try:
+                rate = float(mpi.GetClipProperty("FPS")) / fps
+            except (TypeError, ValueError):
+                rate = 1.0
+            if abs(rate - 1) < 0.001:
+                rate = 1.0
+            new = None
+            for extra in (0, 1):  # some Resolve builds count the end frame as part of the clip
+                added = pool.AppendToTimeline([{
+                    "mediaPoolItem": mpi, "mediaType": 2, "trackIndex": target, "recordFrame": start,
+                    "startFrame": int(round(left * rate)), "endFrame": int(round((left + duration) * rate)) - extra}])
+                if not added:
+                    continue
+                if key(added[0]) == (path, start, duration, left):
+                    new = added[0]
+                    break
+                tl.DeleteClips([added[0]])
+            if not new:
+                kept.append(base(path))
+                continue
+            if not (a.GetClipEnabled() and b.GetClipEnabled()):
+                new.SetClipEnabled(False)
+            tl.DeleteClips([a, b])
+            partner = next((v for v in videos if media_path(v) == path and int(v.GetStart()) == start), None)
+            if partner:
+                tl.SetClipsLinked([partner, new], True)
+            merged += 1
+        emptied += [t for t in (track, track + 1, target) if not contents(t)]
+        track += 2
+    for t in sorted(emptied, reverse=True):
+        tl.DeleteTrack("audio", t)
+    if merged:
+        log("Rejoined %d stereo clips that arrived as two mono copies." % merged)
+    if kept:
+        log("CHECK AUDIO: could not rejoin, so these are still on two mono tracks: %s" % ", ".join(sorted(set(kept))))
+
+
 def import_xml(resolve, cfg, log, path):
     """Create a timeline from Premiere's XML and remember which clip list belongs to it."""
     if not path.lower().endswith(".xml"):
@@ -418,6 +506,10 @@ def import_xml(resolve, cfg, log, path):
         raise RuntimeError("Resolve could not import that XML. Check that the footage is where Premiere had it.")
     project.SetCurrentTimeline(timeline)
     log("Created timeline '%s'." % timeline.GetName())
+    try:
+        merge_stereo(project, timeline, text, log)
+    except Exception as exc:  # the import itself worked, so say so and carry on
+        log("CHECK AUDIO: could not rejoin the stereo clips (%s)." % exc)
 
     manifest = os.path.join(os.path.dirname(path), "orbit_clips.json")
     if not os.path.isfile(manifest):
