@@ -92,6 +92,16 @@ function orbitProject(a) {
   return orbitRun(a, function () { return { name: app.project.name, file: String(app.project.path || '') }; });
 }
 
+/* timeline -> timeline_COLOR_v1, then _v2 and so on. Starting from a _COLOR copy still counts from the original name. */
+function orbitColorName(name) {
+  var base = name.replace(/_COLOR(_v\d+)?$/, ''), top = 0, found = new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_COLOR(?:_v(\\d+))?$');
+  for (var i = 0; i < app.project.sequences.numSequences; i++) {
+    var m = found.exec(app.project.sequences[i].name);
+    if (m) top = Math.max(top, m[1] ? parseInt(m[1], 10) : 1);
+  }
+  return base + '_COLOR_v' + (top + 1);
+}
+
 function orbitPrepare(a) {
   return orbitRun(a, function (args) {
     var seq = orbitSeq(), chosen = [];
@@ -108,7 +118,7 @@ function orbitPrepare(a) {
       for (i = 0; i < app.project.sequences.numSequences; i++) {
         if (!before[app.project.sequences[i].sequenceID]) copy = app.project.sequences[i];
       }
-      copy.name = seq.name + '_COLOR';
+      copy.name = orbitColorName(seq.name);
       app.project.openSequence(copy.sequenceID);
       seq = copy;
       orbitEach(seq.videoTracks, function (c, t) { if (!orbitSkipReason(c) && c.projectItem.name.indexOf('NEST_') !== 0) chosen.push(orbitInfo(seq, c, t)); });

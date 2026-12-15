@@ -105,6 +105,8 @@ mode: the picture should be black.
 ## Good to know
 - **Reverse out of bounds handles** (Main tab, step 3) fills missing handle footage with reversed frames. Turn it
   off and those handles stay empty, so the nest still covers exactly the original clip.
+- **Import whole timeline** works on a copy named `<timeline>_COLOR_v1`, then `_v2` and so on each time you run it.
+  Running it from a `_COLOR` copy still counts from the original name, so names never stack.
 - **Inside each nest,** the original clip is switched off (video and audio); only the graded `COLOR_` clip plays.
 - **Disabled clips** are sent too. Grade them; their nests come back disabled.
 - **Speed changes are not applied by the Import XML button.** Resolve's script import ignores them. The log
