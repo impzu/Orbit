@@ -32,3 +32,6 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 ## Not yet confirmed in the real apps
 - Premiere nesting and effect copy (tested only against a mock)
 - Resolve Relayer and export (tested only against a mock)
+
+- [x] orbit_project.json: per-project folder settings in the orbit folder; Premiere records gradedFolder in orbit_clips.json for Resolve
+- [ ] User to confirm orbit_project.json in real Premiere and Resolve

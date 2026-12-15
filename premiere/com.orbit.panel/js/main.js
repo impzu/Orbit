@@ -1,13 +1,14 @@
 (function () {
   var fs = require('fs'), path = require('path');
-  var cfg = window.OrbitPaths.loadConfig({ version: 2, buffer: '1.0', xml: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff', reverse: true });
+  var cfg = window.OrbitPaths.loadConfig({ version: 2, buffer: '1.0', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff', reverse: true });
+  var PATHS = window.OrbitPaths;
   // The folders of whichever project is open right now.
   async function projectFolders() {
-    var res = await host('orbitProject');
-    return window.OrbitPaths.folders(cfg, res.name, res.file);
+    var res = await host('orbitProject'), base = PATHS.dir(res.name, res.file);
+    return PATHS.folders(PATHS.read(base), res.name, res.file);
   }
   var $ = function (id) { return document.getElementById(id); };
-  var FIELDS = ['buffer', 'xml', 'graded', 'ffmpeg', 'bin', 'theme'];
+  var FIELDS = ['buffer', 'ffmpeg', 'bin', 'theme'];
   FIELDS.forEach(function (k) { $(k).value = cfg[k]; });
   $('reverse').checked = cfg.reverse !== false;
   function log(s, kind) {
@@ -56,9 +57,7 @@
   async function showDefaults() {
     var name = '<project name>', file = '';
     try { var proj = await host('orbitProject'); name = proj.name; file = proj.file; } catch (e) {}
-    var typed = { xml: $('xml').value.trim(), graded: $('graded').value.trim() };
-    var shown = { xml: window.OrbitPaths.folders({ xml: '', graded: '' }, name, file).xml,
-                  graded: window.OrbitPaths.folders({ xml: typed.xml, graded: '' }, name, file).graded };
+    var shown = window.OrbitPaths.folders({}, name, file);
     ['xml', 'graded'].forEach(function (k) {
       // safe() replaces < and >, so put the stand-in name back for display.
       var text = name === '<project name>' ? shown[k].replace('_project name_', name) : shown[k];
@@ -70,11 +69,23 @@
     var b = parseFloat($('buffer').value);
     $('stripNote').textContent = b >= 0 ? 'Each nest keeps ' + b + 's before and after the clip. Missing footage is filled with reversed frames if "Reverse out of bounds handles" is on.' : 'Enter a number of seconds.';
   }
-  function save() {
+  // The folder boxes belong to the open project and live in its orbit_project.json.
+  async function loadProject() {
+    try {
+      var proj = await host('orbitProject'), shown = PATHS.boxes(PATHS.dir(proj.name, proj.file));
+      $('xml').value = shown.xml;
+      $('graded').value = shown.graded;
+    } catch (e) { /* no project open yet */ }
+    showDefaults();
+  }
+  async function save() {
     FIELDS.forEach(function (k) { cfg[k] = $(k).value.trim(); });
     cfg.reverse = $('reverse').checked;
     if (isNaN(parseFloat(cfg.buffer))) throw new Error('Buffer must be a number.');
-    window.OrbitPaths.saveConfig(cfg);
+    PATHS.saveConfig(cfg);
+    var proj;
+    try { proj = await host('orbitProject'); } catch (e) { return; }
+    PATHS.write(PATHS.dir(proj.name, proj.file), proj.name, $('xml').value.trim(), $('graded').value.trim());
   }
 
   // Call a function in host.jsx. Arguments and results travel as JSON.
@@ -96,6 +107,7 @@
     var dirs = await projectFolders();
     fs.mkdirSync(dirs.xml, { recursive: true });
     fs.mkdirSync(dirs.graded, { recursive: true });
+    PATHS.write(dirs.dir, (await host('orbitProject')).name, dirs.xml, dirs.graded);
     var raw = path.join(dirs.xml, '_premiere_raw.xml');
     var res = await host('orbitExport', { xml: raw });
     var seen = {}, total = {};
@@ -131,7 +143,7 @@
     var expected = res.clips.length + res.black.length;
     if (kept !== expected) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + expected + '. Nothing was exported.');
     fs.writeFileSync(out, xml);
-    fs.writeFileSync(path.join(dirs.xml, 'orbit_clips.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips, black: black.clips }, null, 2));
+    fs.writeFileSync(path.join(dirs.xml, 'orbit_clips.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips, black: black.clips, gradedFolder: dirs.graded }, null, 2));
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
     if (res.black.length) log(res.black.length + ' black video clips included.');
     var offCount = res.clips.filter(function (c) { return c.disabled; }).length;
@@ -229,13 +241,13 @@
   $('theme').onchange = function () { if (/^#[0-9a-f]{6}$/i.test($('theme').value)) pick($('theme').value); else theme(cfg.theme); };
   theme(cfg.theme);
   $('xml').onchange = $('graded').onchange = showDefaults;
-  showDefaults();
+  loadProject();
   strip();
   document.querySelectorAll('.tab').forEach(function (t) {
     t.onclick = function () {
       document.querySelectorAll('.tab,section').forEach(function (e) { e.classList.remove('on'); });
       t.classList.add('on'); $(t.getAttribute('data-t')).classList.add('on');
-      showDefaults();
+      if (t.getAttribute('data-t') === 'settings') loadProject(); else showDefaults();
     };
   });
 })();

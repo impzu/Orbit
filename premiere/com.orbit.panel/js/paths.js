@@ -6,12 +6,38 @@
   function safe(name) {
     return String(name).replace(/\.prproj$/i, '').replace(/[<>:"\/\\|?*]/g, '_').replace(/[. ]+$/, '') || 'Untitled';
   }
-  /* Blank settings mean "use an orbit folder next to the .prproj", or under AppData if the project is unsaved. */
-  function folders(cfg, project, projectFile) {
-    var base = projectFile ? path.join(path.dirname(projectFile), 'orbit') : path.join(home, 'projects', safe(project));
-    var xml = cfg.xml || path.join(base, 'xml');
-    var graded = cfg.graded || (cfg.xml ? path.join(cfg.xml, 'GRADED') : path.join(base, 'graded'));
-    return { xml: xml, graded: graded };
+  /* The orbit folder: next to the .prproj, or under AppData while the project has never been saved. */
+  function dir(project, projectFile) {
+    return projectFile ? path.join(path.dirname(projectFile), 'orbit') : path.join(home, 'projects', safe(project));
+  }
+  function within(base, p) { return p ? (path.isAbsolute(p) ? p : path.join(base, p)) : ''; }
+
+  /* orbit_project.json holds this project's folder choices. Folders inside the orbit folder are stored
+     relative to it, so the whole project can be moved. Blank means the default. */
+  function read(base) {
+    var saved = {};
+    try { saved = JSON.parse(fs.readFileSync(path.join(base, 'orbit_project.json'), 'utf8')); } catch (e) {}
+    return { xml: saved.xml || 'xml', graded: saved.graded || 'graded' };
+  }
+  function store(base, p) {
+    if (!p) return '';
+    var rel = path.relative(base, within(base, p));
+    return rel && rel.split(/[\\/]/)[0] !== '..' && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : p;
+  }
+  function write(base, project, xml, graded) {
+    fs.mkdirSync(base, { recursive: true });
+    var data = { version: 1, project: safe(project), xml: store(base, xml) || 'xml', graded: store(base, graded) || 'graded' };
+    fs.writeFileSync(path.join(base, 'orbit_project.json'), JSON.stringify(data, null, 2));
+    return data;
+  }
+  /* What the folder boxes should show: nothing when the project uses the defaults. */
+  function boxes(base) {
+    var s = read(base);
+    return { xml: s.xml === 'xml' ? '' : within(base, s.xml), graded: s.graded === 'graded' ? '' : within(base, s.graded) };
+  }
+  function folders(settings, project, projectFile) {
+    var base = dir(project, projectFile), s = { xml: settings.xml || 'xml', graded: settings.graded || 'graded' };
+    return { dir: base, xml: within(base, s.xml), graded: within(base, s.graded) };
   }
   function loadConfig(defaults) {
     try {
@@ -26,7 +52,7 @@
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(path.join(home, 'orbit_premiere.json'), JSON.stringify(cfg, null, 2));
   }
-  var api = { home: home, folders: folders, loadConfig: loadConfig, saveConfig: saveConfig };
+  var api = { home: home, dir: dir, read: read, write: write, boxes: boxes, folders: folders, loadConfig: loadConfig, saveConfig: saveConfig };
   root.OrbitPaths = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : this);

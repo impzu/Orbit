@@ -56,8 +56,8 @@ The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which t
 | Setting | Where | What it does |
 |---|---|---|
 | Buffer | both | Handle length in seconds (default 1). **Must match in both apps.** |
-| XML folder | Premiere | Where the XML and clip list go |
-| Video folder | both | Where graded clips go |
+| XML folder | Premiere, per project | Where the XML and clip list go |
+| Video folder | Premiere, per project | Where graded clips go. Resolve renders to the same place |
 | Reverse out of bounds handles | Premiere (Main tab) | Fill missing handle footage with reversed frames (on by default) |
 | ffmpeg | Premiere | Full path, if it is not found automatically |
 | Bin for nests | Premiere | Default `NESTS` |
@@ -71,15 +71,21 @@ Leave the folder boxes empty to use the defaults. Orbit makes an `orbit` folder 
 H:\FilmName\Adobe\
   filmname.prproj
   orbit\
+    orbit_project.json       this project's folder settings
     xml\                     XML and clip list
     graded\                  graded clips and reversed handles
 ```
 
-If the project has never been saved, Orbit uses `%APPDATA%\Orbit\projects\<project name>\` until it is.
-Settings stay in `%APPDATA%\Orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
+`orbit_project.json` is made the first time you export or save settings. The XML and Video folder boxes in
+Premiere's Settings tab belong to the open project and are saved in this file, so each project keeps its own.
+Folders inside `orbit` are stored relative to it, so you can move the whole project. Edit the boxes in
+Premiere rather than the file.
 
-Resolve reads the clip list from beside the XML you import, and renders into the `graded` folder next to that `xml` folder. If you choose your own video folder, Resolve
-puts its renders in a `GRADED` folder inside it, so point Premiere's video folder at that `GRADED` folder.
+If the project has never been saved, Orbit uses `%APPDATA%\Orbit\projects\<project name>\` until it is.
+Other settings (buffer, theme and so on) stay in `%APPDATA%\Orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
+
+Resolve reads the clip list from beside the XML you import, and renders into the video folder Premiere recorded in it. The Video folder box in Resolve's own Settings overrides this. Resolve then renders into a `GRADED` folder inside
+it, so point Premiere's video folder at that `GRADED` folder.
 
 ## Export presets
 - **Original** tries to match each source file's format. It stops if that would lose quality

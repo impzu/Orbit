@@ -67,6 +67,9 @@ def read_manifest(path):
 def graded_folder(cfg, manifest_path):
     if cfg["video"]:
         return os.path.join(cfg["video"], "GRADED")
+    recorded = (load_json(manifest_path) or {}).get("gradedFolder")  # written by Premiere from orbit_project.json
+    if recorded:
+        return recorded
     folder = os.path.dirname(manifest_path)
     if os.path.basename(folder).lower() == "xml":  # <project>\orbit\xml, with graded beside it
         return os.path.join(os.path.dirname(folder), "graded")
