@@ -4,7 +4,7 @@
   // The folders of whichever project is open right now.
   async function projectFolders() {
     var res = await host('orbitProject');
-    return window.OrbitPaths.folders(cfg, res.name);
+    return window.OrbitPaths.folders(cfg, res.name, res.file);
   }
   var $ = function (id) { return document.getElementById(id); };
   var FIELDS = ['buffer', 'xml', 'graded', 'ffmpeg', 'bin', 'theme'];
@@ -54,11 +54,11 @@
   }
   // Show the real default paths in grey inside the empty folder boxes.
   async function showDefaults() {
-    var name = '<project name>';
-    try { name = (await host('orbitProject')).name; } catch (e) {}
+    var name = '<project name>', file = '';
+    try { var proj = await host('orbitProject'); name = proj.name; file = proj.file; } catch (e) {}
     var typed = { xml: $('xml').value.trim(), graded: $('graded').value.trim() };
-    var shown = { xml: window.OrbitPaths.folders({ xml: '', graded: '' }, name).xml,
-                  graded: window.OrbitPaths.folders({ xml: typed.xml, graded: '' }, name).graded };
+    var shown = { xml: window.OrbitPaths.folders({ xml: '', graded: '' }, name, file).xml,
+                  graded: window.OrbitPaths.folders({ xml: typed.xml, graded: '' }, name, file).graded };
     ['xml', 'graded'].forEach(function (k) {
       // safe() replaces < and >, so put the stand-in name back for display.
       var text = name === '<project name>' ? shown[k].replace('_project name_', name) : shown[k];

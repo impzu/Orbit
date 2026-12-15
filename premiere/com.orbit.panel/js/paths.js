@@ -6,9 +6,9 @@
   function safe(name) {
     return String(name).replace(/\.prproj$/i, '').replace(/[<>:"\/\\|?*]/g, '_').replace(/[. ]+$/, '') || 'Untitled';
   }
-  /* Blank settings mean "use this project's folders under AppData". */
-  function folders(cfg, project) {
-    var base = path.join(home, 'projects', safe(project));
+  /* Blank settings mean "use an orbit folder next to the .prproj", or under AppData if the project is unsaved. */
+  function folders(cfg, project, projectFile) {
+    var base = projectFile ? path.join(path.dirname(projectFile), 'orbit') : path.join(home, 'projects', safe(project));
     var xml = cfg.xml || path.join(base, 'xml');
     var graded = cfg.graded || (cfg.xml ? path.join(cfg.xml, 'GRADED') : path.join(base, 'graded'));
     return { xml: xml, graded: graded };

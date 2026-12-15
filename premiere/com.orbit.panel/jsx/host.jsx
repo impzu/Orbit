@@ -89,7 +89,7 @@ function orbitExport(a) {
 }
 
 function orbitProject(a) {
-  return orbitRun(a, function () { return { name: app.project.name }; });
+  return orbitRun(a, function () { return { name: app.project.name, file: String(app.project.path || '') }; });
 }
 
 function orbitPrepare(a) {

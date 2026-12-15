@@ -68,7 +68,7 @@ def graded_folder(cfg, manifest_path):
     if cfg["video"]:
         return os.path.join(cfg["video"], "GRADED")
     folder = os.path.dirname(manifest_path)
-    if os.path.normcase(os.path.abspath(manifest_path)).startswith(os.path.normcase(os.path.abspath(PROJECTS))):
+    if os.path.basename(folder).lower() == "xml":  # <project>\orbit\xml, with graded beside it
         return os.path.join(os.path.dirname(folder), "graded")
     return os.path.join(folder, "GRADED")  # Premiere was given its own XML folder
 

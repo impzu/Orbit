@@ -61,18 +61,20 @@ The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which t
 | Export preset | Resolve | See below |
 | Theme color | both | Accent color of the panel |
 
-Leave the folder boxes empty to use the defaults:
+Leave the folder boxes empty to use the defaults. Orbit makes an `orbit` folder next to your Premiere project file:
 
 ```
-%APPDATA%\Orbit\
-  orbit_premiere.json        Premiere settings
-  orbit_resolve.json         Resolve settings
-  projects\<Premiere project name>\
+H:\FilmName\Adobe\
+  filmname.prproj
+  orbit\
     xml\                     XML and clip list
     graded\                  graded clips and reversed handles
 ```
 
-Resolve reads the clip list from beside the XML you import. If you choose your own video folder, Resolve
+If the project has never been saved, Orbit uses `%APPDATA%\Orbit\projects\<project name>\` until it is.
+Settings stay in `%APPDATA%\Orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
+
+Resolve reads the clip list from beside the XML you import, and renders into the `graded` folder next to that `xml` folder. If you choose your own video folder, Resolve
 puts its renders in a `GRADED` folder inside it, so point Premiere's video folder at that `GRADED` folder.
 
 ## Export presets
