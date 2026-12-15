@@ -1,6 +1,6 @@
 (function () {
   var fs = require('fs'), path = require('path');
-  var cfg = window.OrbitPaths.loadConfig({ version: 2, buffer: '1.0', xml: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff' });
+  var cfg = window.OrbitPaths.loadConfig({ version: 2, buffer: '1.0', xml: '', graded: '', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff', reverse: true });
   // The folders of whichever project is open right now.
   async function projectFolders() {
     var res = await host('orbitProject');
@@ -9,6 +9,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var FIELDS = ['buffer', 'xml', 'graded', 'ffmpeg', 'bin', 'theme'];
   FIELDS.forEach(function (k) { $(k).value = cfg[k]; });
+  $('reverse').checked = cfg.reverse !== false;
   function log(s, kind) {
     var line = document.createElement('div');
     line.textContent = s;
@@ -67,10 +68,11 @@
   }
   function strip() {
     var b = parseFloat($('buffer').value);
-    $('stripNote').textContent = b >= 0 ? 'Each nest keeps ' + b + 's before and after the clip. Missing footage is filled with reversed frames.' : 'Enter a number of seconds.';
+    $('stripNote').textContent = b >= 0 ? 'Each nest keeps ' + b + 's before and after the clip. Missing footage is filled with reversed frames if "Reverse out of bounds handles" is on.' : 'Enter a number of seconds.';
   }
   function save() {
     FIELDS.forEach(function (k) { cfg[k] = $(k).value.trim(); });
+    cfg.reverse = $('reverse').checked;
     if (isNaN(parseFloat(cfg.buffer))) throw new Error('Buffer must be a number.');
     window.OrbitPaths.saveConfig(cfg);
   }
@@ -154,7 +156,7 @@
       var data = window.Handles.latestGraded(graded, cands[0].id);
       if (!data) return log('Skipped (no graded file yet): ' + cands[0].label, 'warn');
       log('Preparing ' + data.file);
-      var built = window.Handles.buildPieces(cfg, graded, data, parseFloat(cfg.buffer));
+      var built = window.Handles.buildPieces(cfg, graded, data, parseFloat(cfg.buffer), cfg.reverse !== false);
       jobs.push({ track: c.track, start: c.start, label: cands[0].label, color: built.color, colorAt: built.colorAt, pieces: built.pieces, body: built.body, disabled: data.disabled || '' });
     });
     var done = 0;

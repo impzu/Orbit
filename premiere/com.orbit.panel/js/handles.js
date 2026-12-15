@@ -59,7 +59,7 @@
   }
 
   /* Returns paths and positions (seconds inside the nest) for one graded clip. */
-  function buildPieces(cfg, graded, data, buffer) {
+  function buildPieces(cfg, graded, data, buffer, reverse) {
     var fps = data.fps, want = Math.round(buffer * fps), src = path.join(graded, data.file);
     var head = Math.min(data.headFrames, want), tail = Math.min(data.tailFrames, want);
     if (data.handleFrames !== want) throw new Error('Buffer mismatch: Resolve used ' + (data.handleFrames / fps).toFixed(2) + 's, Premiere is set to ' + buffer + 's.');
@@ -75,6 +75,7 @@
       if (!made) makeReverse(cfg.ffmpeg, src, first, count, fps, data.hasAudio, file);
       out.pieces.push({ path: file, at: at });
     }
+    if (reverse === false) return out;  // leave missing handles empty
     piece('HEAD', want - head, 0, true);
     piece('TAIL', want - tail, (want + data.bodyFrames + tail) / fps, false);
     return out;
