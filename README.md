@@ -90,6 +90,7 @@ Go through all the steps **without grading**. Put the original over the result w
 mode: the picture should be black.
 
 ## Good to know
+- **Inside each nest,** the original clip is switched off (video and audio); only the graded `COLOR_` clip plays.
 - **Disabled clips** are sent too. Grade them; their nests come back disabled.
 - **Speed changes are not applied by the Import XML button.** Resolve's script import ignores them. The log
   names the affected clips. For those timelines, try **File > Import > Timeline** instead, or set the speeds

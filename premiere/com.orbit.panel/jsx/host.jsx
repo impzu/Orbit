@@ -264,9 +264,9 @@ function orbitNest(a) {
       nest.setSettings(st);
     } else warnings.push('source size unknown; check framing');
 
-    // Inside: original moves to the buffer point with its audio off.
+    // Inside: original moves to the buffer point with its video and audio both off.
     var innerTrack = -1;
-    orbitEach(nest.videoTracks, function (c, t) { innerTrack = t; c.move(orbitSecs(B - c.start.seconds)); });
+    orbitEach(nest.videoTracks, function (c, t) { innerTrack = t; c.move(orbitSecs(B - c.start.seconds)); c.disabled = true; });
     orbitEach(nest.audioTracks, function (c) { c.move(orbitSecs(B - c.start.seconds)); c.disabled = true; });
     if (innerTrack < 0) throw new Error('The nest came out empty for ' + job.label);
     function extendInner(c) {
@@ -276,7 +276,7 @@ function orbitNest(a) {
         c.start = orbitSecs(newStart);
         c.outPoint = orbitSecs(c.outPoint.seconds + B);
         c.end = orbitSecs(newEnd);
-      } catch (e) { warnings.push('original inside the nest was not extended (it is hidden anyway)'); }
+      } catch (e) { warnings.push('original inside the nest was not extended (it is switched off anyway)'); }
     }
     orbitEach(nest.videoTracks, extendInner);
     orbitEach(nest.audioTracks, extendInner);
