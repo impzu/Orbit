@@ -37,7 +37,7 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 - [ ] User to confirm orbit_project.json in real Premiere and Resolve
 
 ## Next batch (requested 2026-12-16)
-DONE: item 2 (frame snapping in host.jsx: orbitAt/orbitSnap, buffer rounded to whole frames) and item 3 (Video and Audio tabs, export_options). Still to do: item 1 (speed) and item 4 (logo).
+DONE: item 2 (frame snapping in host.jsx: orbitAt/orbitSnap, buffer rounded to whole frames) and item 3 (Video and Audio tabs, export_options). Item 4 (two-planet logo) done too. Still to do: item 1 (speed).
 User asked for five things. Say "continue from PROGRESS.md" to resume.
 
 1. **XML at original speed, Premiere applies speed on re-import.**

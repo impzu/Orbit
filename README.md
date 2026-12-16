@@ -154,4 +154,5 @@ mode: the picture should be black.
 | `install_windows.bat` | Installer (Windows) |
 | `PROGRESS.md` | Development notes |
 
+The logo is a ship flying a figure eight around two planets, one for each app. The planets are original artwork.
 The "Orbit." title uses the [Outfit](https://fonts.google.com/specimen/Outfit) typeface (SIL Open Font License).
