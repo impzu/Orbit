@@ -8,7 +8,32 @@ HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser
 PROJECTS = os.path.join(HOME, "projects")
 CONFIG = os.path.join(HOME, "orbit_resolve.json")
 MARK = "orbit:"  # prefix of the marker data that identifies a relayered clip
-DEFAULTS = {"version": 2, "buffer": "1.0", "video": "", "imports": {},
+# Every choice here starts on "Auto", which keeps what Orbit did before these options existed.
+EXPORT_DEFAULTS = {"resolution": "Match source", "customSize": "", "frameRate": "Auto", "customRate": "",
+                   "quality": "Auto", "bitrate": "", "profile": "Auto", "multipass": False, "network": False,
+                   "alpha": "Auto", "colorSpace": "", "gamma": "",
+                   "exportAudio": True, "audioCodec": "Auto", "bitDepth": "Auto", "sampleRate": "Match source"}
+VIDEO_OPTIONS = [  # (key, label, choices or None for a text box, hint)
+    ("resolution", "Resolution", ["Match source", "Match timeline", "Custom"], ""),
+    ("customSize", "Custom size", None, "width x height, such as 3840x2160. Used when Resolution is Custom."),
+    ("frameRate", "Frame rate", ["Auto", "Match source", "Custom"], "Auto leaves it to Resolve (the timeline rate)."),
+    ("customRate", "Custom frame rate", None, "such as 23.976 or 24. Used when Frame rate is Custom."),
+    ("quality", "Quality", ["Auto", "Least", "Low", "Medium", "High", "Best", "Bitrate"], "Auto follows the preset."),
+    ("bitrate", "Bitrate (kbps)", None, "Used when Quality is Bitrate. H.264 and H.265 only."),
+    ("profile", "Encoding profile", ["Auto", "Main", "Main10", "High"], "H.264 and H.265 only."),
+    ("multipass", "Multi-pass encode", True, "H.264 only."),
+    ("network", "Network optimization", True, "MP4 and QuickTime only."),
+    ("alpha", "Alpha channel", ["Auto", "Always", "Never"], "Auto uses it for still images only."),
+    ("colorSpace", "Color space tag", None, "Blank leaves it alone. Example: Same as Project"),
+    ("gamma", "Gamma tag", None, "Blank leaves it alone. Example: Same as Project"),
+]
+AUDIO_OPTIONS = [
+    ("exportAudio", "Export audio", True, "Turn off for picture-only files."),
+    ("audioCodec", "Audio codec", ["Auto", "lpcm", "aac"], "Auto is uncompressed PCM."),
+    ("bitDepth", "Bit depth", ["Auto", "16", "24", "32"], "Auto is 32-bit float, and 24-bit if Resolve refuses it."),
+    ("sampleRate", "Sample rate (Hz)", ["Match source", "44100", "48000", "96000"], ""),
+]
+DEFAULTS = {"version": 2, "buffer": "1.0", "video": "", "imports": {}, "export": dict(EXPORT_DEFAULTS),
             "template": "COLOR_{name}_v{version}", "preset": "Original", "theme": "#7b8cff"}
 RAW = ("braw", "r3d", "ari", "arx", "crm", "nev")
 STILLS = ("png", "jpg", "jpeg", "gif", "tif", "tiff", "psd", "bmp", "webp", "heic")
@@ -24,7 +49,9 @@ def load_config():
     # Folder choices from before settings were versioned are reset to the defaults.
     current = saved.get("version") == DEFAULTS["version"]
     keep = DEFAULTS if current else ("buffer", "template", "preset", "theme")
-    return dict(DEFAULTS, **{k: saved[k] for k in keep if k in saved})
+    cfg = dict(DEFAULTS, **{k: saved[k] for k in keep if k in saved})
+    cfg["export"] = dict(EXPORT_DEFAULTS, **(saved.get("export") or {}))
+    return cfg
 
 
 def save_config(cfg):
@@ -581,7 +608,68 @@ def effective_preset(preset, mpi):
     return preset
 
 
-def apply_settings(project, tl, needed, size, audio, video, name, log):
+def export_options(opts, mpi, tl, size, sound, picture, has_audio):
+    """Apply the Video and Audio tab choices on top of what the preset chose. Returns the new
+    (size, sound, picture, export_audio, chosen), where chosen lists the keys the user picked."""
+    o = dict(EXPORT_DEFAULTS, **(opts or {}))
+    chosen = set()
+
+    def number(text, what):
+        try:
+            return float(str(text).replace(",", ".").strip())
+        except ValueError:
+            raise RuntimeError("%s must be a number, not '%s'." % (what, text))
+
+    if o["resolution"] == "Match timeline":
+        size = (int(tl.GetSetting("timelineResolutionWidth")), int(tl.GetSetting("timelineResolutionHeight")))
+    elif o["resolution"] == "Custom":
+        found = re.match(r"^\s*(\d+)\s*[xX*]\s*(\d+)\s*$", str(o["customSize"]))
+        if not found:
+            raise RuntimeError("Custom size must look like 3840x2160.")
+        size = (int(found.group(1)), int(found.group(2)))
+    if o["frameRate"] == "Match source":
+        rate = str(mpi.GetClipProperty("FPS") or "").strip()
+        if rate:
+            picture["FrameRate"] = number(rate, "The source frame rate")
+    elif o["frameRate"] == "Custom":
+        picture["FrameRate"] = number(o["customRate"], "Custom frame rate")
+    if "FrameRate" in picture:
+        chosen.add("FrameRate")
+    if o["quality"] == "Bitrate":
+        picture["VideoQuality"] = int(number(o["bitrate"], "Bitrate"))
+        chosen.add("VideoQuality")
+    elif o["quality"] != "Auto":
+        picture["VideoQuality"], _ = o["quality"], chosen.add("VideoQuality")
+    for key, name in (("profile", "EncodingProfile"), ("colorSpace", "ColorSpaceTag"), ("gamma", "GammaTag")):
+        value = str(o[key]).strip()
+        if value and value != "Auto":
+            picture[name] = value
+            chosen.add(name)
+    for key, name in (("multipass", "MultiPassEncode"), ("network", "NetworkOptimization")):
+        if o[key]:
+            picture[name] = True
+            chosen.add(name)
+    if o["alpha"] == "Always":
+        picture.update({"ExportAlpha": True, "AlphaMode": 1})
+        chosen.add("ExportAlpha")
+    elif o["alpha"] == "Never":
+        picture.pop("AlphaMode", None)
+        picture["ExportAlpha"] = False
+
+    export_audio = bool(o["exportAudio"]) and has_audio
+    if export_audio:
+        if o["audioCodec"] != "Auto":
+            sound["AudioCodec"] = o["audioCodec"]
+        if o["bitDepth"] != "Auto":
+            sound["AudioBitDepth"] = int(o["bitDepth"])
+        if o["sampleRate"] != "Match source":
+            sound["AudioSampleRate"] = int(o["sampleRate"])
+    else:
+        sound = {}
+    return size, sound, picture, export_audio, chosen
+
+
+def apply_settings(project, tl, needed, size, audio, video, name, log, chosen=()):
     """Set the render settings in groups, so one refused value does not lose the whole clip.
 
     Resolve only answers True or False, so grouping is also how we learn which value it refused."""
@@ -612,7 +700,7 @@ def apply_settings(project, tl, needed, size, audio, video, name, log):
             log("CHECK AUDIO: %s - Resolve refused %s." % (name, ", ".join(refused)))
 
     for key, value in video.items():
-        if put({key: value}) or (key == "VideoQuality" and value != "Best" and put({key: "Best"})):
+        if put({key: value}) or (key == "VideoQuality" and key not in chosen and value != "Best" and put({key: "Best"})):
             continue
         log("Note: %s - Resolve refused %s=%s and used its own setting." % (name, key, value))
 
@@ -700,10 +788,13 @@ def export_clips(resolve, cfg, log):
                         picture["EncodingProfile"] = "Main10"
                 else:
                     picture["VideoQuality"] = "Best"
-                alpha = preset == "ProRes 4444"
-                if alpha:
+                if preset == "ProRes 4444":
                     picture.update({"ExportAlpha": True, "AlphaMode": 1})  # 1 = straight alpha
-                apply_settings(project, tl, needed, size, sound, picture, name, log)
+                size, sound, picture, with_audio, chosen = export_options(
+                    cfg.get("export"), mpi, tl, size, sound, picture, bool(audio_tracks))
+                needed["ExportAudio"] = with_audio
+                alpha = bool(picture.get("ExportAlpha"))
+                apply_settings(project, tl, needed, size, sound, picture, name, log, chosen)
                 job = project.AddRenderJob()
                 if not job or not project.StartRendering([job], False):
                     raise RuntimeError("Could not start the render for %s." % name)
@@ -759,7 +850,7 @@ THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), 
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-ACTIONS = ("importXml", "relayer", "export", "save")
+ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "saveAudio")
 BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
 
 
@@ -811,7 +902,20 @@ def main(resolve, fusion, bmd):
     def button(ident, label):
         return ui.Button({"ID": ident, "Text": label, "Weight": 0})
 
-    win = disp.AddWindow({"ID": "orbit", "WindowTitle": "Orbit", "Geometry": [200, 200, 660, 620],
+    def option_rows(options):
+        rows = []
+        for key, label, kind, hint in options:
+            if kind is True:
+                widget = ui.CheckBox({"ID": "x_" + key, "Text": hint if key != "exportAudio" else "", "Checked": bool(cfg["export"][key])})
+                rows.append(row(label, widget))
+                continue
+            widget = ui.ComboBox({"ID": "x_" + key}) if kind else ui.LineEdit({"ID": "x_" + key, "Text": str(cfg["export"][key])})
+            rows.append(row(label, widget))
+            if hint and kind is None:
+                rows.append(text("<small>%s</small>" % hint))
+        return rows
+
+    win = disp.AddWindow({"ID": "orbit", "WindowTitle": "Orbit", "Geometry": [200, 200, 680, 780],
                           "StyleSheet": style_for(cfg["theme"])},
         ui.VGroup({"Spacing": 10}, [
             ui.TabBar({"ID": "tabs", "Weight": 0}),
@@ -830,17 +934,27 @@ def main(resolve, fusion, bmd):
                     row("Video folder", field("video"), button("browseVideo", "Browse")),
                     row("File name", field("template")),
                     text("You can use {name} {version} {timeline} {date}"),
-                    row("Export preset", ui.ComboBox({"ID": "preset"})),
-                    text("", ID="note"),
                     ui.HGroup({"Weight": 0}, [ui.Label({"ID": "themeLabel", "Text": "Theme color", "MinimumSize": [150, 0], "Weight": 0}),
                                                ui.ComboBox({"ID": "swatch"}), field("theme")]),
-                    button("save", "Save settings")])]),
+                    button("save", "Save settings")]),
+                ui.VGroup({"Spacing": 6}, [
+                    row("Export preset", ui.ComboBox({"ID": "preset"})),
+                    text("", ID="note")] + option_rows(VIDEO_OPTIONS) + [
+                    button("saveVideo", "Save settings"), button("resetVideo", "Reset video options")]),
+                ui.VGroup({"Spacing": 6}, option_rows(AUDIO_OPTIONS) + [
+                    text("Audio is rendered from the same clips Premiere will use, so Orbit exports it with the picture."),
+                    button("saveAudio", "Save settings"), button("resetAudio", "Reset audio options")])]),
             ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
                          "PlaceholderText": "Results and warnings show up here."}),
         ]))
     ui_items = win.GetItems()
-    for t in ("Main", "Settings"):
+    for t in ("Main", "Settings", "Video", "Audio"):
         ui_items["tabs"].AddTab(t)
+    for key, label, kind, hint in VIDEO_OPTIONS + AUDIO_OPTIONS:
+        if isinstance(kind, list):
+            for choice in kind:
+                ui_items["x_" + key].AddItem(choice)
+            ui_items["x_" + key].CurrentText = str(cfg["export"][key])
     for p in PRESETS:
         ui_items["preset"].AddItem(p)
     ui_items["preset"].CurrentText = cfg["preset"]
@@ -861,7 +975,15 @@ def main(resolve, fusion, bmd):
     def gather():
         for k in ("buffer", "video", "template", "theme"):
             cfg[k] = ui_items[k].Text.strip()
-        cfg["preset"] = ui_items["preset"].CurrentText
+        cfg["preset"] = ui_items["preset"].CurrentText or cfg["preset"]
+        for key, label, kind, hint in VIDEO_OPTIONS + AUDIO_OPTIONS:
+            widget = ui_items["x_" + key]
+            if kind is True:
+                cfg["export"][key] = bool(widget.Checked)
+            elif isinstance(kind, list):
+                cfg["export"][key] = widget.CurrentText or EXPORT_DEFAULTS[key]
+            else:
+                cfg["export"][key] = widget.Text.strip()
         try:
             float(cfg["buffer"])
         except ValueError:
@@ -911,6 +1033,21 @@ def main(resolve, fusion, bmd):
     def preset_changed(ev):
         ui_items["note"].Text = PRESET_NOTES.get(ui_items["preset"].CurrentText, "")
 
+    def reset(options):
+        def handler(ev):
+            for key, label, kind, hint in options:
+                cfg["export"][key] = EXPORT_DEFAULTS[key]
+                widget = ui_items["x_" + key]
+                if kind is True:
+                    widget.Checked = EXPORT_DEFAULTS[key]
+                elif isinstance(kind, list):
+                    widget.CurrentText = EXPORT_DEFAULTS[key]
+                else:
+                    widget.Text = EXPORT_DEFAULTS[key]
+            save_config(cfg)
+            log("Options reset.")
+        return handler
+
     def close(ev):
         disp.ExitLoop()
 
@@ -920,6 +1057,10 @@ def main(resolve, fusion, bmd):
     win.On.relayer.Clicked = run(relayer)
     win.On.export.Clicked = run(export_clips)
     win.On.save.Clicked = run(None)
+    win.On.saveVideo.Clicked = run(None)
+    win.On.saveAudio.Clicked = run(None)
+    win.On.resetVideo.Clicked = reset(VIDEO_OPTIONS)
+    win.On.resetAudio.Clicked = reset(AUDIO_OPTIONS)
     win.On.browseVideo.Clicked = browse("video")
     win.On.orbit.Close = close
 

@@ -119,6 +119,12 @@ mode: the picture should be black.
 - **Black video** is sent as a black file Orbit makes with ffmpeg. It is not graded, and Premiere keeps your original.
 - **Stereo audio:** Premiere's XML makes Resolve show each stereo clip twice, on two mono tracks. **Import XML**
   rejoins them into one stereo clip and says how many.
+- **Video and Audio tabs (Resolve)** fine-tune the export. The presets stay, and every option starts on **Auto**,
+  which does what Orbit always did. You can set resolution, frame rate, quality or bitrate, encoding profile,
+  multi-pass, network optimization, alpha, color and gamma tags, and the audio codec, bit depth and sample rate.
+  If Resolve refuses an option, that clip still renders and the log says which value it ignored.
+- **23.976 and other non-whole frame rates:** a 1 second buffer is 24 frames at 23.976. Premiere now snaps every
+  nest position to whole frames, so clips no longer land a frame off.
 - **Still images** are graded and exported too, as ProRes 4444 so transparent areas stay transparent.
 - **If one clip fails to export,** the others still render. The log ends with a `NOT EXPORTED` list, and Orbit
   stops only after three failures in a row.

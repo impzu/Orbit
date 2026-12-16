@@ -240,11 +240,24 @@ function orbitFreeAudioTrack(seq, start, end) {
 
 function orbitSecs(s) { var t = new Time(); t.seconds = s; return t; }
 
+/* Timeline positions must sit exactly on a frame. At 23.976 one second is 23.976 frames, so a raw 1.0s would land
+   between frames and the clip could come out one frame off. Source in/out points keep using orbitSecs. */
+var orbitFrame = 0, orbitFrameTicks = 0;
+function orbitUseFrames(seq) { orbitFrameTicks = Number(seq.timebase); orbitFrame = orbitFrameTicks / TICKS; }
+function orbitSnap(s) { return orbitFrame ? Math.round(s / orbitFrame) * orbitFrame : s; }
+function orbitAt(s) {
+  var t = new Time();
+  t.seconds = orbitSnap(s);
+  if (orbitFrameTicks) { try { t.ticks = String(Math.round(s / orbitFrame) * orbitFrameTicks); } catch (e) {} }
+  return t;
+}
+
 function orbitNest(a) {
   return orbitRun(a, function (args) {
-    var job = args.job, B = args.buffer, seq = orbitSeq(args.seqId), warnings = [];
+    var job = args.job, seq = orbitSeq(args.seqId), warnings = [];
     app.project.openSequence(seq.sequenceID);
-    var fps = orbitFps(seq), tol = 0.5 / fps, vt = job.track - 1, video = null, audio = [];
+    orbitUseFrames(seq);
+    var fps = orbitFps(seq), B = Math.round(args.buffer * fps) * orbitFrame, tol = 0.5 / fps, vt = job.track - 1, video = null, audio = [];
     orbitEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - job.start) < tol) video = c; });
     if (!video) throw new Error('Cannot find ' + job.label + ' on the timeline.');
     var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, key = orbitKey(video.projectItem);
@@ -276,16 +289,16 @@ function orbitNest(a) {
 
     // Inside: original moves to the buffer point with its video and audio both off.
     var innerTrack = -1;
-    orbitEach(nest.videoTracks, function (c, t) { innerTrack = t; c.move(orbitSecs(B - c.start.seconds)); c.disabled = true; });
-    orbitEach(nest.audioTracks, function (c) { c.move(orbitSecs(B - c.start.seconds)); c.disabled = true; });
+    orbitEach(nest.videoTracks, function (c, t) { innerTrack = t; c.move(orbitAt(B - c.start.seconds)); c.disabled = true; });
+    orbitEach(nest.audioTracks, function (c) { c.move(orbitAt(B - c.start.seconds)); c.disabled = true; });
     if (innerTrack < 0) throw new Error('The nest came out empty for ' + job.label);
     function extendInner(c) {
       try {
         var extra = Math.min(B, c.inPoint.seconds), newStart = c.start.seconds - extra, newEnd = c.end.seconds + B;
         c.inPoint = orbitSecs(c.inPoint.seconds - extra);
-        c.start = orbitSecs(newStart);
+        c.start = orbitAt(newStart);
         c.outPoint = orbitSecs(c.outPoint.seconds + B);
-        c.end = orbitSecs(newEnd);
+        c.end = orbitAt(newEnd);
       } catch (e) { warnings.push('original inside the nest was not extended (it is switched off anyway)'); }
     }
     orbitEach(nest.videoTracks, extendInner);
@@ -297,14 +310,14 @@ function orbitNest(a) {
     if (needV > 0 || needA > 0) orbitQE(nest).addTracks(Math.max(needV, 0), nest.videoTracks.numTracks, Math.max(needA, 0));
     var files = [{ path: job.color, at: job.colorAt }].concat(job.pieces);
     for (i = 0; i < files.length; i++) {
-      nest.overwriteClip(orbitImport(files[i].path, bin), orbitSecs(files[i].at), top, top);
+      nest.overwriteClip(orbitImport(files[i].path, bin), orbitAt(files[i].at), top, top);
     }
 
     // Outside: swap the originals for the nest, showing only the body so no neighbour is touched.
-    nestItem.setInPoint(B, 4);
-    nestItem.setOutPoint(B + (end - start), 4);
-    nest.setInPoint(B);
-    nest.setOutPoint(B + (end - start));
+    nestItem.setInPoint(orbitSnap(B), 4);
+    nestItem.setOutPoint(orbitSnap(B + (end - start)), 4);
+    nest.setInPoint(orbitSnap(B));
+    nest.setOutPoint(orbitSnap(B + (end - start)));
     var videoFx = orbitSnapshot(video, warnings);
     var audioFx = audio.length ? orbitSnapshot(audio[0].clip, warnings) : null;
     var aTrack = audio.length ? audio[0].track : -1;
@@ -312,7 +325,7 @@ function orbitNest(a) {
     video.remove(false, false);
     if (aTrack < 0) aTrack = orbitFreeAudioTrack(seq, start, end);
     app.project.openSequence(seq.sequenceID);
-    seq.overwriteClip(nestItem, orbitSecs(start), vt, aTrack);
+    seq.overwriteClip(nestItem, orbitAt(start), vt, aTrack);
     nestItem.clearInPoint(4);
     nestItem.clearOutPoint(4);
 
