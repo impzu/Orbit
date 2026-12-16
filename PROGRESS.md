@@ -35,3 +35,16 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 
 - [x] orbit_project.json: per-project folder settings in the orbit folder; Premiere records gradedFolder in orbit_clips.json for Resolve
 - [ ] User to confirm orbit_project.json in real Premiere and Resolve
+
+## Next batch (requested 2026-12-16) - nothing below is coded yet
+User asked for five things. Say "continue from PROGRESS.md" to resume.
+
+1. **XML at original speed, Premiere applies speed on re-import.**
+   - xmlclean.js: drop the `timeremap` filter on every clip; for kept clips and their linked audio set `end = start + source duration` (use seconds from the manifest, `srcOut - srcIn`, converted to sequence frames) so the clip covers its whole used source range at 100%. Keep `start` unchanged (Resolve's Relayer matches on `start`).
+   - Lengthened clips can overlap a neighbour on the same track. Plan: move the lengthened clip (and its audio) to a spare/new track in the cleaner, then rewrite every `<link>` trackindex/clipindex. Not yet known how Resolve handles same-track overlaps in XML.
+   - Re-import: nest content stays at 100%; the nest instance on the timeline needs speed `s` (and reverse). **Research result: Premiere has no supported scripting call to set clip speed.** Adobe staff say the QE DOM is undocumented and "it's currently not possible to set a clip's speed". No QE `setSpeed` signature was found. Options to decide: (a) try QE `setSpeed` in try/catch and verify the resulting length, else warn "set speed by hand: N%"; (b) keep the original clip's own speed inside the nest (current behaviour) and ask the user to accept speed set by hand on the nest. Tell the user plainly which one works.
+   - Resolve side: remove the "CHECK SPEED BY EYE" and "SPEED CHANGES ARE MISSING" logs; buffer now means 1s of source at 100%.
+2. **24 vs 23.976 audit (+1 frame shift suspected).** Check every seconds<->frames conversion: host.jsx `orbitFps` (TICKS/timebase), main.js `Math.round(c.start * res.fps)`, xmlclean `<=1` start tolerance, Orbit.py `timeline_fps`, `match_clip`, `origin = tl.GetStartFrame()`, Relayer `SetPosition` (+h shift), export MarkIn/MarkOut (`end - 1`), handles.js frames/fps, `bodyFrames`/`headFrames` in sidecar. Test with 24, 23.976 and mixed-rate clips. Resolve timelines start at 01:00:00:00 (86400 frames at 24, 86314 at 23.976 non-drop) - check the offset is not off by one.
+3. **Expand the Resolve export menu** with fine-tune controls (keep the presets): codec/profile, quality or bitrate, resolution, frame rate, audio codec/bit depth/sample rate, alpha, hardware encode, etc. Add to the Settings tab; store in orbit_resolve.json; apply in `apply_settings`.
+4. **Logo: two planets.** Keep the rocket and trail. One planet for the Premiere side, one for the Resolve side. Do NOT redraw the real Adobe or Blackmagic logos; make two original planets (distinct colors/bands, no "Pr" lettering) and say so once. Update assets/make_logo.py, banner, Resolve banner.png, README images.
+5. User said thanks; reply warmly and briefly.
