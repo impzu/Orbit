@@ -192,7 +192,9 @@
     if (!fs.existsSync(list_file)) throw new Error('Nothing has been exported from this project yet. Looked in ' + xmlDir);
     if (!fs.existsSync(graded)) throw new Error('No graded folder yet. Export from Resolve first. Looked for ' + graded);
     var manifest = JSON.parse(fs.readFileSync(list_file, 'utf8'));
-    if ((manifest.version || 0) < 3) throw new Error('This clip list (' + list_file + ') was made by an older Orbit. Export the timeline from Premiere again, then Import XML, Relayer and export from Resolve.');
+    // Clip lists from before the flat timeline still work for bringing graded clips back; they just carry no speed handling.
+    var legacy = (manifest.version || 0) < 3;
+    if (legacy) log('This clip list is from an older Orbit, so it is used as it is. Speed changes are NOT put back on graded clips. Check any sped up or slowed clips by eye.', 'warn');
     STEP = 'reading the timeline';
     var list = await host('orbitPrepare', { mode: mode });
     var jobs = [], used = {}, half = 0.5 / manifest.fps, buffer = parseFloat(cfg.buffer);
@@ -208,9 +210,12 @@
       if (!data) return log('Skipped (no graded file yet): ' + m.label, 'warn');
       // The speed comes from the clip as it is in Premiere now, so a speed you changed since exporting still applies.
       var speed = c.speed || 1, reversed = !!c.reversed, length = Math.round((c.end - c.start) * manifest.fps);
-      if (Math.abs(speed - m.speed) > 0.001 || reversed !== !!m.reversed) log(m.label + ': speed changed since the export (' + Math.round(m.speed * 100) + '% to ' + Math.round(speed * 100) + '%). Using the new speed.', 'warn');
+      if (legacy) {
+        if (Math.abs(speed - 1) > 0.001 || reversed) log(m.label + ': is at ' + Math.round(speed * 100) + '%' + (reversed ? ' reversed' : '') + '. The graded file is not retimed, so check it by eye.', 'warn');
+        speed = 1; reversed = false;
+      } else if (Math.abs(speed - m.speed) > 0.001 || reversed !== !!m.reversed) log(m.label + ': speed changed since the export (' + Math.round(m.speed * 100) + '% to ' + Math.round(speed * 100) + '%). Using the new speed.', 'warn');
       var span = (c.srcOut - c.srcIn) / Math.max(c.end - c.start, 1e-6);
-      if (Math.abs(span - speed) > 0.03 * speed) log(m.label + ': the speed changes during this clip. Orbit uses the average, ' + (span * 100).toFixed(1) + '%.', 'warn');
+      if (!legacy && Math.abs(span - speed) > 0.03 * speed) log(m.label + ': the speed changes during this clip. Orbit uses the average, ' + (span * 100).toFixed(1) + '%.', 'warn');
       log('Preparing ' + data.file + (Math.abs(speed - 1) > 0.001 || reversed ? ' at ' + Math.round(speed * 1000) / 10 + '%' + (reversed ? ' reversed' : '') : ''));
       var built;
       STEP = 'preparing ' + m.label;

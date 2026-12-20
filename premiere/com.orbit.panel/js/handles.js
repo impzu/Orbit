@@ -128,7 +128,7 @@
     }
     var head = Math.min(data.headFrames, want), tail = Math.min(data.tailFrames, want);
     var out = { color: src, colorAt: (want - head) / fps, pieces: [], body: data.bodyFrames / fps, handle: want / fps,
-      handleFrames: want, hasAudio: !!data.hasAudio, speed: speed, retimed: changed };
+      handleFrames: want, hasAudio: data.hasAudio !== false, speed: speed, retimed: changed };
     var stem = src.replace(/\.[^.]+$/, '');
     function piece(tag, count, at, atStart) {
       if (count <= 0) return;
