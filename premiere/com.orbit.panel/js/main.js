@@ -16,7 +16,7 @@
     return effectiveFolders(await host('orbitProject'));
   }
   var $ = function (id) { return document.getElementById(id); };
-  var STEP = '', VERSION = '0.8';
+  var STEP = '', VERSION = '0.9';
   function clock(d) { d = d || new Date(); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return String(n).padStart(2, '0'); }).join(':'); }
   // Say what Orbit is about to do, and remember it in case it stops there.
   function stage(text) { STEP = text; log('... ' + text); }

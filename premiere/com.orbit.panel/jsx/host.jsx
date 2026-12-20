@@ -479,6 +479,19 @@ function orbitNest(a) {
     var videoFx = orbitSnapshot(video, warnings);
     var transitions = orbitTransitionsAround(seq, vt, start, end);
     var aTrack = 0;   // the nest has no audio, so this never writes sound
+    // Unlink the picture from its audio first, so taking the picture out cannot take the sound with it.
+    try {
+      orbitEach(seq.videoTracks, function (c) { c.setSelected(false, false); });
+      orbitEach(seq.audioTracks, function (c) { c.setSelected(false, false); });
+      video.setSelected(true, true);
+      for (i = 0; i < audio.length; i++) audio[i].clip.setSelected(true, true);
+      if (audio.length) {
+        if (typeof seq.unlinkSelection !== 'function') throw new Error('unlinking is not available');
+        seq.unlinkSelection();
+      }
+    } catch (eU) { warnings.push('could not unlink the original audio from its picture first (' + (eU.message || eU) + '). Check the audio'); }
+    orbitEach(seq.videoTracks, function (c) { c.setSelected(false, false); });
+    orbitEach(seq.audioTracks, function (c) { c.setSelected(false, false); });
     video.remove(false, false);
     if (audio.length && orbitPartners(seq, key, start, tol).length < audio.length) warnings.push('the original audio may have been removed with the picture. Use Edit > Undo if the sound is gone');
     app.project.openSequence(seq.sequenceID);

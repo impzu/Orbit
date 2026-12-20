@@ -14,7 +14,7 @@ function clip(tracks,t,pi,start,end,inp,scale){const c={nodeId:'n'+(++NODE),getL
 function tracks(n){const a=[];const o={get numTracks(){return a.length}};const p=new Proxy(o,{get:(x,k)=>k in x?x[k]:a[k]});
   const add=m=>{for(let i=0;i<m;i++){const arr=[];a.push({arr,clips:list(arr),tg:true,isTargeted(){return this.tg},setTargeted(x){this.tg=x}})}};add(n);p.__add=add;return {p,a,add}}
 function sequence(name,id){const v=tracks(3),a=tracks(3);const s={name,sequenceID:id,videoTracks:v.p,audioTracks:a.p,v,a,timebase:String(254016000000/24),
-  getInPoint(){return '-400000'},getOutPoint(){return '-400000'},setInPoint(x){this.i=x},setOutPoint(x){this.o=x},getSettings(){return {videoFrameWidth:1920,videoFrameHeight:1080}},setSettings(st){this.st=st},
+  unlinkSelection(){unlinked++},getInPoint(){return '-400000'},getOutPoint(){return '-400000'},setInPoint(x){this.i=x},setOutPoint(x){this.o=x},getSettings(){return {videoFrameWidth:1920,videoFrameHeight:1080}},setSettings(st){this.st=st},
   overwriteClip(pi,time,vi,ai){const d=pi.seq?pi.o-pi.i:1; if(pi.seq){clip(v.a,vi,pi,time.seconds,time.seconds+d,pi.i);clip(a.a,ai,pi,time.seconds,time.seconds+d,pi.i)} else {clip(v.a,vi,pi,time.seconds,time.seconds+d,0);clip(a.a,ai,pi,time.seconds,time.seconds+d,0);placedLog.push([pi.path,time.seconds,vi])}},
   createSubsequence(ignore){const sub=sequence('sub','sub'+seqs.length);const pi=item('','sub');pi.seq=sub;sub.projectItem=pi;
     // Like Premiere with track targeting ignored: every clip that touches the in/out range comes along, cut to it.
@@ -24,7 +24,7 @@ function sequence(name,id){const v=tracks(3),a=tracks(3);const s={name,sequenceI
   exportAsFinalCutProXML(p){fs.writeFileSync(p,'x')},
   clone(){const c=sequence(this.name+' copy','copy'+seqs.length);v.a.forEach((tr,i)=>tr.arr.forEach(x=>clip(c.v.a,i,x.projectItem,x.start.seconds,x.end.seconds,x.inPoint.seconds,x.components[0].properties[0].v).disabled=x.disabled));
     a.a.forEach((tr,i)=>tr.arr.forEach(x=>clip(c.a.a,i,x.projectItem,x.start.seconds,x.end.seconds,x.inPoint.seconds).disabled=x.disabled));seqs.push(c);return true}};return s}
-const main=sequence('cut','main');seqs=[main];
+let unlinked=0;const main=sequence('cut','main');seqs=[main];
 const A=item('/m/A001.mp4','A001.mp4'),B=item('/m/A002.mp4','A002.mp4'),C=item('/m/A003.mp4','A003.mp4'),M=item('/m/music.wav','music.wav'),D=item('/m/A004.mp4','A004.mp4');
 clip(main.v.a,0,A,0,2,5,50);clip(main.a.a,0,A,0,2,5);clip(main.v.a,0,B,2,5,1,100);clip(main.a.a,0,B,2,5,1);
 clip(main.v.a,0,C,5,7,0,100);                       // no audio at all
@@ -78,4 +78,5 @@ for(const sub of subs){
   assert(orig[0].ti===0&&graded[0].ti===1,'original on V1 and graded on V2 in '+sub.name+' ('+orig[0].ti+','+graded[0].ti+')');
   assert(graded[0].c.start.seconds===0,'graded starts with the original in '+sub.name);
 }
+assert(unlinked>0,'audio is unlinked from the picture before the picture is removed');
 console.log('HOST OK (mock)');

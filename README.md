@@ -1,4 +1,4 @@
-# Alpha Preview - Version 0.8
+# Alpha Preview - Version 0.9
 
 <p align="center"><img src="assets/orbit-banner.svg" alt="Orbit." width="1000"></p>
 
@@ -9,7 +9,7 @@
 Orbit is two panels, one inside Premiere and one inside Resolve. They pass your cut back and forth, so you edit in
 Premiere, grade in Resolve, and finish in Premiere again without rebuilding anything by hand.
 
-Windows only for now. This is an alpha: work on a copy of your project.
+Windows only for now.
 
 ---
 
@@ -48,7 +48,9 @@ Only the **picture** goes to Resolve. Your audio never leaves Premiere.
 | 6 | Premiere | **Import** the whole timeline, or just the selected clips |
 
 In step 6 each original clip is replaced by a *nest* (a small timeline inside a clip) named `NEST_<clip name>`.
-The nest keeps the original effects and label color, with your graded picture on top. Audio is not touched.
+The nest keeps the original effects, transitions and label color, with your graded picture on top. Audio is not touched.
+
+<p align="center"><img src="docs/premiere-panel.png" alt="The Orbit panel in Premiere" width="360"></p>
 
 **Export Selected Clips:** press **I** and **O** on the Resolve timeline first. Every clip touching that range is exported.
 **STOP** ends the render in progress. **Open Folder** shows the latest export.
@@ -151,8 +153,8 @@ says which value it ignored. Leave Frame rate on Auto.
   the nest. The re-encoded copy is ProRes (`..._x160_96f.mov`, next to the graded file) and is reused if nothing
   changed. A clip whose speed changes during the clip (a ramp) gets its average speed, and the log warns.
   Reversed clips are limited to 900 frames; longer ones need the speed set by hand.
-- **Audio.** Orbit never selects, copies or moves audio. It stays on the timeline exactly where it was.
-  Nests are picture only.
+- **Audio.** Orbit never copies or moves audio. Before a picture is swapped for its nest, Orbit unlinks it from its
+  audio, so the audio stays on the timeline exactly where it was. Nests are picture only.
 - **Disabled clips** are sent too. Grade them; their nests come back disabled.
 - **23.976 and other non-whole frame rates.** A 1 second gap is 24 frames at 23.976. Orbit snaps every nest
   position to whole frames, so clips do not land a frame off.
@@ -161,23 +163,17 @@ says which value it ignored. Leave Frame rate on Auto.
   New grade versions: import again from your original timeline; clips already nested are skipped.
 - **One clip per nest.** Premiere's nesting also grabs other clips that overlap the range, so Orbit removes
   everything that is not this clip's picture right after making the nest.
-- **Effects** are re-applied using undocumented Premiere scripting. Check masks, curves and third-party effects.
-- **Transitions** are not re-added to the nests. Add them again afterwards.
+- **Effects and transitions** on the original are re-applied to the nest, using Premiere's scripting.
+- **Label color.** A nest gets the label color the clip had on the timeline. A clip with no label gets your Default Video label.
 - **Left out:** titles, graphics, color mattes, adjustment layers, black video and loose audio. Premiere keeps them
   where they are, and the log lists each one.
-- **Nests, multicam and merged clips** are included but are the least tested.
+- **Nested sequences** in the timeline are skipped and left as they are.
 - **A failed clip.** If one clip fails to export, the others still render. The log ends with a `NOT EXPORTED` list,
   and Orbit stops only after three failures in a row.
 - **A refused render setting.** If Resolve refuses a setting (an odd frame size), Orbit falls back and logs a
   `CHECK SIZE` line. If it refuses the frame rate, that clip is not rendered.
 - **A render that does not match its clip.** A file with the wrong frame count or rate (for example 29.97 on a
   23.976 timeline, which plays unevenly) is deleted and the export stops, with the reason in the log.
-
-## Known issues
-- **Premiere can freeze partway through a long import** (seen after about 38 of 81 nests on a 4K timeline). Orbit
-  pauses between nests, saves the project every 10 nests, and writes every step to `orbit_log.txt`, so a freeze names
-  its step. The cause is still being tracked down. If it happens, send the log.
-- Windows only for now.
 
 ## Troubleshooting
 | Problem | Try |
@@ -190,7 +186,7 @@ says which value it ignored. Leave Frame rate on Auto.
 | `This clip list was made by an older Orbit` | Export the timeline again from Premiere, then Import XML, Relayer and export from Resolve |
 | **Export Selected Clips** says there is no In/Out range | Press **I** and **O** on the timeline around the clips, then try again |
 | `CHECK`, `FAILED` or `NOT EXPORTED` in the Resolve log | Check the clips it names. Send the log if it keeps happening |
-| Premiere stops responding partway through **Import** | Known issue (see above). Force-close Premiere, delete the half-made `_COLOR` copy, and import again |
+| Premiere stops responding partway through **Import** | Force-close Premiere, delete the half-made `_COLOR` copy, and import again. Send the log if it keeps happening |
 | A panel closes or Premiere stops responding | Send `%APPDATA%\orbit\orbit_log.txt`. Both panels add to this one file and never clear it. Each time a panel opens, and each action, gets a marker line (`[Premiere]` or `[Resolve]`) |
 
 ## What's in this repo
@@ -200,8 +196,13 @@ says which value it ignored. Leave Frame rate on Auto.
 | `resolve/Orbit.py` | Resolve panel (Python) |
 | `tests/` | Automatic checks (`python3 tests/test_xmlclean.py`, `node tests/test_bake.js` and so on) |
 | `assets/` | Logo files and the scripts that draw them |
+| `docs/` | Screenshots used in this README |
+| `LICENSE` | MIT License |
 | `install_or_update.bat` | Installs Orbit, and updates it first if this is a Git copy (Windows) |
 | `PROGRESS.md` | Development notes |
+
+## License
+Orbit is released under the [MIT License](LICENSE).
 
 The logo is a ship flying a figure eight around two planets, one for each app. The planets are original artwork.
 The "Orbit." title uses the [Outfit](https://fonts.google.com/specimen/Outfit) typeface (SIL Open Font License).

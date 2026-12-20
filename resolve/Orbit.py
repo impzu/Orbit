@@ -8,7 +8,7 @@ HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser
 PROJECTS = os.path.join(HOME, "projects")
 CONFIG = os.path.join(HOME, "orbit_resolve.json")
 MARK = "orbit:"  # prefix of the marker data that identifies a relayered clip
-VERSION = "0.8"
+VERSION = "0.9"
 # Every choice here starts on "Auto", which keeps what Orbit did before these options existed.
 EXPORT_DEFAULTS = {"resolution": "Match source", "customSize": "", "frameRate": "Auto", "customRate": "",
                    "quality": "Auto", "bitrate": "", "profile": "Auto", "multipass": False, "network": False,
