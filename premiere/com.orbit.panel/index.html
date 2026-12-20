@@ -48,11 +48,12 @@ input::placeholder{color:#7a7a7a}input:focus::placeholder{color:transparent}
 <section id="main" class="on">
   <img class="banner" src="banner.svg" alt="Orbit.">
   <ol>
-    <li><h2>Send the cut to Resolve</h2><p>Exports the open timeline with effects removed. Speed changes stay.</p>
+    <li><h2>Send the cut to Resolve</h2><p>Exports the open timeline flat, with no effects and no speed changes. Orbit puts the speed back when you import.</p>
       <button class="btn run primary" id="export">Export timeline XML</button><button class="btn" id="openFolder">Open folder</button></li>
     <li><h2>Grade in Resolve</h2><p>Press Import XML, then Relayer, grade, then Export graded clips.</p></li>
     <li><h2>Bring the color back</h2><p>Nests each clip with the newest graded version.</p>
       <label class="check" for="reverse"><input type="checkbox" id="reverse"> Reverse out of bounds handles</label>
+      <label class="check" for="useOriginal"><input type="checkbox" id="useOriginal"> Use original audio in nests</label>
       <button class="btn run primary" id="importTimeline">Import whole timeline</button><button class="btn run" id="importSelected">Import selected clips</button></li>
   </ol>
 </section>
