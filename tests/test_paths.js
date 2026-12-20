@@ -26,4 +26,5 @@ const lg = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitlog-'));
 assert.strictEqual(P.logFile(), path.join(P.home, 'orbit_log.txt'));
 P.setLogFolder(lg); assert.strictEqual(P.logFile(), path.join(lg, 'orbit_log.txt'));
 P.setLogFolder(path.join(lg, 'gone')); assert.strictEqual(P.logFile(), path.join(P.home, 'orbit_log.txt'));
+P.setLogFolder(lg); P.resetLogFolder(); assert.strictEqual(P.logFile(), path.join(P.home, 'orbit_log.txt')); P.resetLogFolder();
 console.log('PATHS OK');

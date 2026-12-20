@@ -271,6 +271,7 @@ m.set_log_folder(lg); assert m.log_file()==os.path.join(lg,"orbit_log.txt")
 m.write_log("hello"); assert "[Resolve]  hello" in open(os.path.join(lg,"orbit_log.txt")).read()
 m.clear_log(None,None,lambda *_:None); assert open(os.path.join(lg,"orbit_log.txt")).read()==""
 m.set_log_folder(lg+"/gone"); assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt"), "a missing folder falls back"
+m.set_log_folder(lg); m.reset_log_folder(); assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt") and not os.path.exists(m.LOG_LOCATION); m.reset_log_folder()
 assert [n for n,_ in m.THEMES][1:4]==["Pink","Dark red","Blood red"] and dict(m.THEMES)["Dark red"]=="#710000"
 print("RESOLVE OK")
 

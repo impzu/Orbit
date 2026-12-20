@@ -489,13 +489,20 @@ LOG_LOCATION = os.path.join(HOME, "log_location.json")
 
 
 def log_folder():
-    """Where orbit_log.txt lives. log_location.json is shared with the Premiere panel, so Set Log in either moves both."""
+    """Where orbit_log.txt lives. log_location.json is shared with the Premiere panel, so a change in either panel applies to both."""
     folder = (load_json(LOG_LOCATION) or {}).get("folder", "")
     return folder if folder and os.path.isdir(folder) else HOME
 
 
 def log_file():
     return os.path.join(log_folder(), "orbit_log.txt")
+
+
+def reset_log_folder():
+    try:
+        os.remove(LOG_LOCATION)
+    except OSError:
+        pass   # already the default
 
 
 def set_log_folder(folder):
@@ -843,7 +850,7 @@ THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Dark red", "#710000"), (
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "setLog")
+ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "resetLog")
 BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
 
 
@@ -937,7 +944,7 @@ def main(resolve, fusion, bmd):
                     ui.HGroup({"Weight": 0}, [ui.Label({"ID": "themeLabel", "Text": "Theme color", "MinimumSize": [150, 0], "Weight": 0}),
                                                ui.ComboBox({"ID": "swatch"}), field("theme")]),
                     row("Log file", ui.LineEdit({"ID": "logPath", "Text": log_file(), "ReadOnly": True})),
-                    ui.HGroup({"Weight": 0}, [button("setLog", "Set Log"), button("clearLog", "Clear Log"), ui.HGap(0, 1)]),
+                    ui.HGroup({"Weight": 0}, [button("resetLog", "Reset Path"), button("clearLog", "Clear Log"), ui.HGap(0, 1)]),
                     button("save", "Save settings"), status("statusSettings"), ui.VGap(0, 1)]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
@@ -1062,19 +1069,16 @@ def main(resolve, fusion, bmd):
     win.On.save.Clicked = run(None)
     win.On.clearLog.Clicked = run(clear_log, "Clear log")
 
-    def set_log(ev):
-        """Pick the folder that holds orbit_log.txt. The Premiere panel follows it. The old file stays where it was."""
+    def reset_log(ev):
+        """Put orbit_log.txt back in the default folder. The Premiere panel follows. The old file stays where it was."""
         try:
             before = log_file()
-            chosen = fusion.RequestDir(log_folder())
-            if not chosen:
-                return log("Log location not changed.")
-            set_log_folder(str(chosen))
+            reset_log_folder()
             ui_items["logPath"].Text = log_file()
-            log("Log file is now %s%s" % (log_file(), "\nThe old log stays at %s." % before if before != log_file() else ""))
+            log("Log file path reset to %s%s" % (log_file(), "\nThe old log stays at %s." % before if before != log_file() else ""))
         except Exception as exc:
             log("STOPPED: %s" % describe(exc, resolve, cfg))
-    win.On.setLog.Clicked = set_log
+    win.On.resetLog.Clicked = reset_log
     win.On.saveVideo.Clicked = run(None)
     win.On.resetVideo.Clicked = reset(VIDEO_OPTIONS)
     win.On.browseVideo.Clicked = browse("video")

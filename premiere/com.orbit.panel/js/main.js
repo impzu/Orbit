@@ -315,16 +315,14 @@
       log('Log file cleared. It is shared with the Resolve panel.', 'ok');
     }, 'Clear log');
   };
-  // Set Log: pick the folder that holds orbit_log.txt. Resolve's panel follows it too. The old file stays where it was.
-  $('setLog').onclick = function () {
+  // Reset Path: the log file goes back to the default folder. Resolve's panel follows. The old file stays where it was.
+  $('resetLog').onclick = function () {
     run(function () {
-      var r = window.cep.fs.showOpenDialogEx(false, true, 'Choose the folder for orbit_log.txt', PATHS.logFolder());
-      if (!r || !r.data || !r.data.length) return log('Log location not changed.');
       var before = PATHS.logFile();
-      PATHS.setLogFolder(r.data[0]);
+      PATHS.resetLogFolder();
       $('logPath').value = PATHS.logFile();
-      log('Log file is now ' + PATHS.logFile() + (before !== PATHS.logFile() ? '\nThe old log stays at ' + before + '.' : ''), 'ok');
-    }, 'Set log');
+      log('Log file path reset to ' + PATHS.logFile() + (before !== PATHS.logFile() ? '\nThe old log stays at ' + before + '.' : ''), 'ok');
+    }, 'Reset log path');
   };
   $('testFfmpeg').onclick = function () {
     run(function () {
