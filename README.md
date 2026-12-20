@@ -82,7 +82,8 @@ H:\FilmName\Adobe\
   filmname.prproj
   orbit\
     orbit_project.json       this project's folder settings
-    xml\                     XML and clip list
+    xml\                     one folder per export
+      timeline_2026-12-20_013000\   the XML and its clip list (orbit_clips.json)
     graded\                  graded clips and reversed handles
 ```
 
@@ -90,6 +91,9 @@ H:\FilmName\Adobe\
 Premiere's Settings tab belong to the open project and are saved in this file, so each project keeps its own.
 Folders inside `orbit` are stored relative to it, so you can move the whole project. Edit the boxes in
 Premiere rather than the file.
+
+Every Export timeline XML makes a new folder named after the timeline and the time, so an older export is never
+overwritten. Import in Premiere uses the newest one (the one `last_export.json` points to).
 
 If the project has never been saved, Orbit uses `%APPDATA%\Orbit\projects\<project name>\` until it is.
 Other settings (buffer, theme and so on) stay in `%APPDATA%\Orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).

@@ -77,7 +77,11 @@ def find_manifest(cfg, timeline_name):
         return imported
     found = []
     if os.path.isdir(PROJECTS):
-        found = [os.path.join(PROJECTS, p, "xml", "orbit_clips.json") for p in os.listdir(PROJECTS)]
+        for p in os.listdir(PROJECTS):
+            xml = os.path.join(PROJECTS, p, "xml")
+            found.append(os.path.join(xml, "orbit_clips.json"))   # older exports kept it here
+            if os.path.isdir(xml):
+                found += [os.path.join(xml, e, "orbit_clips.json") for e in os.listdir(xml)]
     found = [p for p in found if os.path.isfile(p)]
     if not found:
         raise RuntimeError("No clip list found. Use Import XML, and pick the XML that Premiere exported.")

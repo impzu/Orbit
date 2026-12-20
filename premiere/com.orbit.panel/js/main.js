@@ -112,7 +112,6 @@
     fs.mkdirSync(dirs.xml, { recursive: true });
     fs.mkdirSync(dirs.graded, { recursive: true });
     PATHS.write(dirs.dir, (await host('orbitProject')).name, dirs.xml, dirs.graded);
-    PATHS.writeLast({ project: (await host('orbitProject')).name, xml: dirs.xml, graded: dirs.graded });
     var raw = path.join(dirs.xml, '_premiere_raw.xml');
     var res = await host('orbitExport', { xml: raw });
     var seen = {}, total = {};
@@ -136,7 +135,12 @@
       c.retimed = !!keep[i].retimed;
       c.audioClips = keep[i].audioClips;
     });
-    var out = path.join(dirs.xml, res.timeline.replace(/[<>:"\/\\|?*]/g, '_') + '_for_resolve.xml');
+    // Every export gets its own folder, so an older export is never overwritten.
+    var d = new Date(), pad = function (n) { return String(n).padStart(2, '0'); };
+    var safe = res.timeline.replace(/[<>:"\/\\|?*]/g, '_');
+    var exportDir = path.join(dirs.xml, safe + '_' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()));
+    fs.mkdirSync(exportDir, { recursive: true });
+    var out = path.join(exportDir, safe + '_for_resolve.xml');
     var doc = new DOMParser().parseFromString(xml, 'text/xml'), video = doc.getElementsByTagName('video');
     var sequenceVideo = Array.prototype.filter.call(video, function (v) { return v.parentNode.nodeName === 'media' && v.parentNode.parentNode.nodeName === 'sequence'; })[0];
     var kept = 0;
@@ -146,7 +150,9 @@
     var expected = res.clips.length;
     if (kept !== expected) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + expected + '. Nothing was exported.');
     fs.writeFileSync(out, xml);
-    fs.writeFileSync(path.join(dirs.xml, 'orbit_clips.json'), JSON.stringify({ version: 3, timeline: res.timeline, fps: res.fps, clips: res.clips, gradedFolder: dirs.graded }, null, 2));
+    fs.writeFileSync(path.join(exportDir, 'orbit_clips.json'), JSON.stringify({ version: 3, timeline: res.timeline, fps: res.fps, clips: res.clips, gradedFolder: dirs.graded }, null, 2));
+    try { fs.unlinkSync(raw); } catch (e) { /* the raw export is only a working file */ }
+    PATHS.writeLast({ project: (await host('orbitProject')).name, xml: exportDir, graded: dirs.graded });
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
     var offCount = res.clips.filter(function (c) { return c.disabled; }).length;
     if (offCount) log(offCount + ' of these are disabled. Resolve gets them switched on so you can grade them; they come back disabled.');
@@ -163,10 +169,23 @@
     log('Exported ' + res.clips.length + ' clips, laid end to end on one track.\nImport this into Resolve: ' + out, 'ok');
   }
 
+  // The newest export folder inside the XML folder. An older Orbit kept the files directly in it, so that still counts.
+  function newestExport(base) {
+    var best = base, bestTime = fs.existsSync(path.join(base, 'orbit_clips.json')) ? fs.statSync(path.join(base, 'orbit_clips.json')).mtimeMs : -1;
+    try {
+      fs.readdirSync(base).forEach(function (n) {
+        var f = path.join(base, n, 'orbit_clips.json');
+        if (fs.existsSync(f) && fs.statSync(f).mtimeMs > bestTime) { best = path.join(base, n); bestTime = fs.statSync(f).mtimeMs; }
+      });
+    } catch (e) { /* no folder yet */ }
+    return best;
+  }
+
   async function importColor(mode) {
     var dirs = await projectFolders(), graded = dirs.graded, xmlDir = dirs.xml, last = PATHS.readLast();
     // The folders of the last export come first. The open project's own folders are the fallback.
     if (last.xml && fs.existsSync(path.join(last.xml, 'orbit_clips.json'))) xmlDir = last.xml;
+    else xmlDir = newestExport(dirs.xml);
     if (last.graded && fs.existsSync(last.graded)) graded = last.graded;
     var list_file = path.join(xmlDir, 'orbit_clips.json');
     log('XML folder: ' + xmlDir + '\nGraded folder: ' + graded);
