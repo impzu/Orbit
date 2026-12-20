@@ -108,6 +108,7 @@
     fs.mkdirSync(dirs.xml, { recursive: true });
     fs.mkdirSync(dirs.graded, { recursive: true });
     PATHS.write(dirs.dir, (await host('orbitProject')).name, dirs.xml, dirs.graded);
+    PATHS.writeLast({ project: (await host('orbitProject')).name, xml: dirs.xml, graded: dirs.graded });
     var raw = path.join(dirs.xml, '_premiere_raw.xml');
     var res = await host('orbitExport', { xml: raw });
     var seen = {}, total = {};
@@ -152,8 +153,13 @@
   }
 
   async function importColor(mode) {
-    var dirs = await projectFolders(), graded = dirs.graded, list_file = path.join(dirs.xml, 'orbit_clips.json');
-    if (!fs.existsSync(list_file)) throw new Error('Nothing has been exported from this project yet. Looked in ' + dirs.xml);
+    var dirs = await projectFolders(), graded = dirs.graded, xmlDir = dirs.xml, last = PATHS.readLast();
+    // The folders of the last export come first. The open project's own folders are the fallback.
+    if (last.xml && fs.existsSync(path.join(last.xml, 'orbit_clips.json'))) xmlDir = last.xml;
+    if (last.graded && fs.existsSync(last.graded)) graded = last.graded;
+    var list_file = path.join(xmlDir, 'orbit_clips.json');
+    log('XML folder: ' + xmlDir + '\nGraded folder: ' + graded);
+    if (!fs.existsSync(list_file)) throw new Error('Nothing has been exported from this project yet. Looked in ' + xmlDir);
     if (!fs.existsSync(graded)) throw new Error('No graded folder yet. Export from Resolve first. Looked for ' + graded);
     var manifest = JSON.parse(fs.readFileSync(list_file, 'utf8'));
     var list = await host('orbitPrepare', { mode: mode });

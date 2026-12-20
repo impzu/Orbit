@@ -35,6 +35,16 @@
     var s = read(base);
     return { xml: s.xml === 'xml' ? '' : within(base, s.xml), graded: s.graded === 'graded' ? '' : within(base, s.graded) };
   }
+  /* last_export.json, in the Orbit folder, remembers where the last export went. Both apps read and update it. */
+  function readLast() {
+    try { return JSON.parse(fs.readFileSync(path.join(home, 'last_export.json'), 'utf8')) || {}; } catch (e) { return {}; }
+  }
+  function writeLast(patch) {
+    var data = Object.assign({ version: 1, xml: '', graded: '' }, readLast(), patch, { updated: new Date().toISOString() });
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(path.join(home, 'last_export.json'), JSON.stringify(data, null, 2));
+    return data;
+  }
   function folders(settings, project, projectFile) {
     var base = dir(project, projectFile), s = { xml: settings.xml || 'xml', graded: settings.graded || 'graded' };
     return { dir: base, xml: within(base, s.xml), graded: within(base, s.graded) };
@@ -52,7 +62,7 @@
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(path.join(home, 'orbit_premiere.json'), JSON.stringify(cfg, null, 2));
   }
-  var api = { home: home, dir: dir, read: read, write: write, boxes: boxes, folders: folders, loadConfig: loadConfig, saveConfig: saveConfig };
+  var api = { home: home, dir: dir, read: read, write: write, boxes: boxes, readLast: readLast, writeLast: writeLast, folders: folders, loadConfig: loadConfig, saveConfig: saveConfig };
   root.OrbitPaths = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : this);

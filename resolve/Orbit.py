@@ -84,6 +84,23 @@ def find_manifest(cfg, timeline_name):
     return max(same or found, key=os.path.getmtime)
 
 
+LAST_EXPORT = os.path.join(HOME, "last_export.json")
+
+
+def read_last():
+    """last_export.json remembers where the last export went. Premiere writes xml, Resolve writes graded."""
+    return load_json(LAST_EXPORT) or {}
+
+
+def write_last(**patch):
+    data = dict({"version": 1, "xml": "", "graded": ""}, **read_last())
+    data.update(patch)
+    data["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    os.makedirs(HOME, exist_ok=True)
+    with open(LAST_EXPORT, "w") as f:
+        json.dump(data, f, indent=2)
+
+
 def read_manifest(path):
     data = load_json(path)
     if not data:
@@ -718,6 +735,7 @@ def export_clips(resolve, cfg, log):
     by_id = {c["id"]: c for c in manifest["clips"]}
     folder = graded_folder(cfg, manifest_path)
     os.makedirs(folder, exist_ok=True)
+    write_last(graded=folder, xml=os.path.dirname(manifest_path))
     fps = timeline_fps(tl)
 
     videos = list(items(tl, "video"))
@@ -1078,7 +1096,9 @@ def main(resolve, fusion, bmd):
         try:
             gather()
             os.makedirs(PROJECTS, exist_ok=True)
-            chosen = fusion.RequestFile(PROJECTS, "", {"FReqS_Title": "Pick the XML from Premiere",
+            start = read_last().get("xml", "")
+            start = start if start and os.path.isdir(start) else PROJECTS  # the last export's folder first
+            chosen = fusion.RequestFile(start, "", {"FReqS_Title": "Pick the XML from Premiere",
                                                        "FReqS_Filter": "XML files (*.xml)|*.xml"})
             if chosen:
                 import_xml(resolve, cfg, log, str(chosen))

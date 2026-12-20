@@ -84,6 +84,11 @@ Premiere rather than the file.
 If the project has never been saved, Orbit uses `%APPDATA%\Orbit\projects\<project name>\` until it is.
 Other settings (buffer, theme and so on) stay in `%APPDATA%\Orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
 
+`%APPDATA%\Orbit\last_export.json` remembers where the last export went: `xml` (written when Premiere exports)
+and `graded` (written when Resolve exports). Resolve's **Import XML** dialog opens in the `xml` folder, and
+Premiere's import buttons use both folders first, falling back to the open project's own. The log shows
+which folders were used.
+
 Resolve reads the clip list from beside the XML you import, and renders into the video folder Premiere recorded in it. The Video folder box in Resolve's own Settings overrides this. Resolve then renders into a `GRADED` folder inside
 it, so point Premiere's video folder at that `GRADED` folder.
 
