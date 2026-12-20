@@ -289,7 +289,10 @@ function orbitPrune(nest, key, vt, tol, keepAudio) {
     else drop.push(c);
   });
   orbitTrace('prune: removing ' + drop.length + ' pieces');
-  for (var i = 0; i < drop.length; i++) { try { drop[i].remove(false, false); } catch (e) {} }
+  for (var i = 0; i < drop.length; i++) {
+    if (drop.length > 3) orbitTrace('prune: removing ' + (i + 1) + ' of ' + drop.length + ' (' + drop[i].name + ')');
+    try { drop[i].remove(false, false); } catch (e) {}
+  }
   orbitTrace('prune: done');
   return { video: keepV, audio: keepA, removed: drop.length };
 }
@@ -344,7 +347,20 @@ function orbitNest(a) {
     var oldIn = seq.getInPoint ? seq.getInPoint() : null, oldOut = seq.getOutPoint ? seq.getOutPoint() : null;
     seq.setInPoint(start);
     seq.setOutPoint(end);
-    var nest = seq.createSubsequence(true);
+    // Target only this clip's video track so Premiere cuts the nest from that track alone (fewer stray pieces to clean up).
+    var targeted = null, k;
+    try {
+      targeted = { v: [], a: [] };
+      for (k = 0; k < seq.videoTracks.numTracks; k++) { targeted.v.push(seq.videoTracks[k].isTargeted()); seq.videoTracks[k].setTargeted(k === vt, true); }
+      for (k = 0; k < seq.audioTracks.numTracks; k++) { targeted.a.push(seq.audioTracks[k].isTargeted()); seq.audioTracks[k].setTargeted(false, true); }
+    } catch (eT) { targeted = null; orbitTrace(job.label + ': track targeting is not available here, using the old way'); }
+    var nest = seq.createSubsequence(targeted ? false : true);
+    if (targeted) {
+      try {
+        for (k = 0; k < targeted.v.length; k++) seq.videoTracks[k].setTargeted(targeted.v[k], true);
+        for (k = 0; k < targeted.a.length; k++) seq.audioTracks[k].setTargeted(targeted.a[k], true);
+      } catch (eR) { orbitTrace(job.label + ': could not put the track targeting back'); }
+    }
     if (!nest) throw new Error('Premiere could not create the nest for ' + job.label);
     nest.name = 'NEST_' + job.label;
     var nestItem = nest.projectItem, bin = orbitBin('ORBIT/NESTS'), gradedBin = orbitBin('ORBIT/GRADED');

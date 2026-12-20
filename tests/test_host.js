@@ -12,13 +12,13 @@ function clip(tracks,t,pi,start,end,inp,scale){const c={nodeId:'n'+(++NODE),getL
   components:comps([motion(scale||100)]),isSelected(){return this.sel},setSelected(v){this.sel=v},isAdjustmentLayer(){return false},getSpeed(){return 1},isSpeedReversed(){return 0},
   move(d){this.start=T(this.start.seconds+d.seconds);this.end=T(this.end.seconds+d.seconds)},remove(){const a=tracks[t].arr;a.splice(a.indexOf(this),1)}};tracks[t].arr.push(c);return c}
 function tracks(n){const a=[];const o={get numTracks(){return a.length}};const p=new Proxy(o,{get:(x,k)=>k in x?x[k]:a[k]});
-  const add=m=>{for(let i=0;i<m;i++){const arr=[];a.push({arr,clips:list(arr)})}};add(n);p.__add=add;return {p,a,add}}
+  const add=m=>{for(let i=0;i<m;i++){const arr=[];a.push({arr,clips:list(arr),tg:true,isTargeted(){return this.tg},setTargeted(x){this.tg=x}})}};add(n);p.__add=add;return {p,a,add}}
 function sequence(name,id){const v=tracks(3),a=tracks(3);const s={name,sequenceID:id,videoTracks:v.p,audioTracks:a.p,v,a,timebase:String(254016000000/24),
   getInPoint(){return '-400000'},getOutPoint(){return '-400000'},setInPoint(x){this.i=x},setOutPoint(x){this.o=x},getSettings(){return {videoFrameWidth:1920,videoFrameHeight:1080}},setSettings(st){this.st=st},
   overwriteClip(pi,time,vi,ai){const d=pi.seq?pi.o-pi.i:1; if(pi.seq){clip(v.a,vi,pi,time.seconds,time.seconds+d,pi.i);clip(a.a,ai,pi,time.seconds,time.seconds+d,pi.i)} else {clip(v.a,vi,pi,time.seconds,time.seconds+d,0);clip(a.a,ai,pi,time.seconds,time.seconds+d,0);placedLog.push([pi.path,time.seconds,vi])}},
-  createSubsequence(){const sub=sequence('sub','sub'+seqs.length);const pi=item('','sub');pi.seq=sub;sub.projectItem=pi;
+  createSubsequence(ignore){const sub=sequence('sub','sub'+seqs.length);const pi=item('','sub');pi.seq=sub;sub.projectItem=pi;
     // Like Premiere with track targeting ignored: every clip that touches the in/out range comes along, cut to it.
-    const lo=Number(this.i),hi=Number(this.o),cut=(set,arr)=>arr.forEach((tr,t)=>tr.arr.forEach(c=>{const s0=c.start.seconds,e0=c.end.seconds;if(e0<=lo||s0>=hi)return;
+    const lo=Number(this.i),hi=Number(this.o),cut=(set,arr)=>arr.forEach((tr,t)=>(ignore===false&&!tr.tg?[]:tr.arr).forEach(c=>{const s0=c.start.seconds,e0=c.end.seconds;if(e0<=lo||s0>=hi)return;
       const a0=Math.max(s0,lo),b0=Math.min(e0,hi);const n=clip(set,t,c.projectItem,a0-lo,b0-lo,c.inPoint.seconds+(a0-s0));n.disabled=c.disabled}));
     cut(sub.v.a,v.a);cut(sub.a.a,a.a);return sub},
   exportAsFinalCutProXML(p){fs.writeFileSync(p,'x')},
