@@ -286,6 +286,17 @@ function orbitPrune(nest, key, vt, tol, keepAudio) {
   return { video: keepV, audio: keepA, removed: drop.length };
 }
 
+// Writes one line to the shared orbit_log.txt right away, so if Premiere hangs the last line names the step.
+function orbitTrace(msg) {
+  try {
+    var d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; };
+    var f = new File(Folder.userData.fsName + '/Orbit/orbit_log.txt');
+    f.encoding = 'UTF-8'; f.open('a');
+    f.write(d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + '  [Premiere]    ... ' + msg + '\n');
+    f.close();
+  } catch (e) {}
+}
+
 function orbitReadBack(item) {
   try { return { i: item.getInPoint(4).seconds, o: item.getOutPoint(4).seconds }; } catch (e) { return null; }
 }
@@ -293,6 +304,7 @@ function orbitReadBack(item) {
 function orbitNest(a) {
   return orbitRun(a, function (args) {
     var job = args.job, seq = orbitSeq(args.seqId), warnings = [], step = 'finding the clip';
+    orbitTrace(job.label + ': ' + step);
     try {
     app.project.openSequence(seq.sequenceID);
     orbitUseFrames(seq);
@@ -301,13 +313,15 @@ function orbitNest(a) {
     orbitEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - job.start) < tol) video = c; });
     if (!video) throw new Error('Cannot find ' + job.label + ' on video track ' + job.track + ' at ' + job.start + 's.');
     var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, origOut = video.outPoint.seconds;
+    orbitTrace(job.label + ': looking up speed, label and audio');
     var key = orbitKey(video.projectItem), speed = video.getSpeed() || 1, reversed = !!video.isSpeedReversed();
     var label = video.projectItem.getColorLabel(), size = orbitSourceSize(video.projectItem);
     var audio = orbitAudioFor(seq, video, key, tol), allSynced = audio.length > 0;
     for (i = 0; i < audio.length; i++) if (!audio[i].synced) allSynced = false;
+    orbitTrace(job.label + ': found ' + audio.length + ' audio clip(s), speed ' + speed);
     var audioState = allSynced ? 'linked' : (audio.length ? 'rebuilt (it was out of sync)' : 'rebuilt (it was missing)');
 
-    step = 'making the nest';
+    step = 'making the nest'; orbitTrace(job.label + ': ' + step);
     // Premiere cuts a nest from the in/out range of every track, so it also grabs neighbours. Prune it right after.
     orbitEach(seq.videoTracks, function (c) { c.setSelected(false, false); });
     orbitEach(seq.audioTracks, function (c) { c.setSelected(false, false); });
@@ -331,13 +345,13 @@ function orbitNest(a) {
       nest.setSettings(st);
     } else warnings.push('source size unknown; check framing');
 
-    step = 'keeping only ' + job.label + ' in the nest';
+    step = 'keeping only ' + job.label + ' in the nest'; orbitTrace(job.label + ': ' + step);
     var kept = orbitPrune(nest, key, vt, tol * 2, allSynced);
     if (!kept.video) throw new Error('The nest for ' + job.label + ' does not contain the clip. Premiere cut it from the wrong place.');
     if (kept.removed) warnings.push(kept.removed + ' other clip pieces Premiere pulled into the nest were removed');
     var innerTrack = kept.video.t;
 
-    step = 'moving the original inside the nest';
+    step = 'moving the original inside the nest'; orbitTrace(job.label + ': ' + step);
     function place(c) { c.move(orbitAt(B - c.start.seconds)); }
     place(kept.video.c);
     kept.video.c.disabled = true;
@@ -359,14 +373,14 @@ function orbitNest(a) {
     extendInner(kept.video.c);
     for (i = 0; i < kept.audio.length; i++) extendInner(kept.audio[i].clip);
 
-    step = 'adding tracks in the nest';
+    step = 'adding tracks in the nest'; orbitTrace(job.label + ': ' + step);
     var top = innerTrack + 1;
     var needV = top + 1 - nest.videoTracks.numTracks, needA = top + 1 - nest.audioTracks.numTracks;
     if (needV > 0 || needA > 0) orbitQE(nest).addTracks(Math.max(needV, 0), nest.videoTracks.numTracks, Math.max(needA, 0));
 
     var ownAudio = kept.audio.length > 0;
     if (!allSynced) {
-      step = 'rebuilding the audio from the source file';
+      step = 'rebuilding the audio from the source file'; orbitTrace(job.label + ': ' + step);
       if (orbitCompound(video.projectItem)) warnings.push('audio is missing or out of sync and this is a nest, so it could not be rebuilt');
       else if (Math.abs(speed - 1) > 0.001 || reversed) warnings.push('audio is missing or out of sync and the clip is speed changed, so it could not be rebuilt');
       else {
@@ -386,14 +400,14 @@ function orbitNest(a) {
     var useOriginal = !!job.useOriginal || !job.hasAudio;
     for (i = 0; i < kept.audio.length; i++) kept.audio[i].clip.disabled = !useOriginal;
 
-    step = 'adding the graded file';
+    step = 'adding the graded file'; orbitTrace(job.label + ': ' + step);
     var files = [{ path: job.color, at: job.colorAt }].concat(job.pieces);
     for (i = 0; i < files.length; i++) {
       nest.overwriteClip(orbitImport(files[i].path, bin), orbitAt(files[i].at), top, top);
     }
     if (useOriginal && ownAudio) orbitEach(nest.audioTracks, function (c, t) { if (t === top) c.disabled = true; });
 
-    step = 'putting the nest on the timeline';
+    step = 'putting the nest on the timeline'; orbitTrace(job.label + ': ' + step);
     var length = end - start;
     // Show only the body of the nest. Check Premiere really took those points BEFORE placing, because a nest that
     // comes out too long overwrites the clips after it.
@@ -422,7 +436,7 @@ function orbitNest(a) {
     nestItem.clearInPoint(4);
     nestItem.clearOutPoint(4);
 
-    step = 'checking the result';
+    step = 'checking the result'; orbitTrace(job.label + ': ' + step);
     var placedV = null, placedA = null;
     orbitEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - start) < tol) placedV = c; });
     orbitEach(seq.audioTracks, function (c, t) { if (t === aTrack && Math.abs(c.start.seconds - start) < tol) placedA = c; });
@@ -435,7 +449,7 @@ function orbitNest(a) {
       }
       warnings.push('the nest was placed ' + (got > end ? 'longer' : 'shorter') + ' than the clip and was trimmed to fit. Check the clip after it');
     }
-    step = 'copying effects';
+    step = 'copying effects'; orbitTrace(job.label + ': ' + step);
     var mapTime = function (k) { return B + (k - origIn) / speed; };
     orbitApply(videoFx, placedV, seq, 'video', vt, mapTime, warnings);
     if (placedA && audioFx) orbitApply(audioFx, placedA, seq, 'audio', aTrack, mapTime, warnings);
