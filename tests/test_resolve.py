@@ -267,6 +267,16 @@ assert m.export_folder("/G","cut_relayered_101500",_dt.datetime(2026,12,20,3,46,
 assert m.export_folder("/G","a/b:c",_dt.datetime(2026,1,2,3,4,5))==os.path.join("/G","a_b_c_2026-01-02_030405")
 root=tempfile.mkdtemp(); os.makedirs(root+"/cut_2026-12-20_030000"); json.dump({"id":"k","version":3},open(root+"/cut_2026-12-20_030000/x.orbit.json","w"))
 json.dump({"id":"k","version":1},open(root+"/old.orbit.json","w")); assert m.next_version(root,"k")==4 and m.next_version(root,"other")==1
+# the same table from file names alone, with no file reads
+fr=tempfile.mkdtemp(); os.makedirs(fr+"/cut_2026-12-20_030000"); os.makedirs(fr+"/cut_2026-12-20_040000")
+for sub,nm in (("cut_2026-12-20_030000","COLOR_A001_v01"),("cut_2026-12-20_030000","COLOR_A001_v02"),("cut_2026-12-20_040000","COLOR_A001_v07"),("cut_2026-12-20_040000","COLOR_B_v03"),("","COLOR_B_v11")):
+    open(os.path.join(fr,sub,nm+".orbit.json"),"w").write("not even json")
+tab=m.version_table_fast(fr,{"a":{"label":"A001"},"b":{"label":"B"},"c":{"label":"C"},"d":{"label":"A00"}},m.DEFAULTS["template"],"cut")
+assert tab=={"a":7,"b":11}, tab
+tab=m.version_table_fast(fr,{"a":{"label":"A001"}},"{timeline}_{date}_{name}-{version}","cut")
+assert tab=={}, tab
+open(fr+"/cut_1999-01-01_A001-05.orbit.json","w").write("x")
+assert m.version_table_fast(fr,{"a":{"label":"A001"}},"{timeline}_{date}_{name}-{version}","cut")=={"a":5}, "an older date in the name still counts"
 assert m.nearest_folder(root+"/nope/deeper")==root and m.nearest_folder("")=="" and m.nearest_folder(root)==root
 m.HOME=tempfile.mkdtemp(); m.LAST_EXPORT=os.path.join(m.HOME,"last_export.json"); m.PROJECTS=tempfile.mkdtemp()
 m.write_last(gradedRoot=root,xml=root); assert m.read_last()["gradedRoot"]==root
@@ -276,7 +286,7 @@ os.rmdir(root+"/cut_2026-12-20_030000") if False else None
 lg=tempfile.mkdtemp(); m.HOME=tempfile.mkdtemp(); m.LOG_LOCATION=os.path.join(m.HOME,"log_location.json")
 assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt")
 m.set_log_folder(lg); assert m.log_file()==os.path.join(lg,"orbit_log.txt")
-m.write_log("hello"); assert "[Resolve]  hello" in open(os.path.join(lg,"orbit_log.txt")).read()
+m.write_log("hello"); m.flush_log(); assert "[Resolve]  hello" in open(os.path.join(lg,"orbit_log.txt")).read()
 m.clear_log(None,None,lambda *_:None); assert open(os.path.join(lg,"orbit_log.txt")).read()==""
 m.set_log_folder(lg+"/gone"); assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt"), "a missing folder falls back"
 m.set_log_folder(lg); m.reset_log_folder(); assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt") and not os.path.exists(m.LOG_LOCATION); m.reset_log_folder()

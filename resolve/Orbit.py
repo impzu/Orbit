@@ -250,6 +250,7 @@ def timed(name, action, log):
         text = "%.1fs" % took if took < 90 else "%dm %ds" % (took // 60, took % 60)
         log("%s: %s at %s (took %s)" % ("Finished" if ok else "Stopped", name, time.strftime("%H:%M:%S"), text))
         STEP_LOG["log"] = None
+        flush_log()
 
 
 def describe(exc, resolve=None, cfg=None):
@@ -377,6 +378,27 @@ def version_table(folder):
                     continue
                 if d.get("id") is not None:
                     table[d["id"]] = max(table.get(d["id"], 0), d.get("version", 0))
+    return table
+
+
+def version_table_fast(folder, clips, template, timeline):
+    """The newest version of every clip, from file names alone. Reading each .orbit.json took 98 seconds on a big
+    graded folder, and a directory listing takes a fraction of a second."""
+    ver, day = "VERSIONMARK", "DATEMARK"
+    patterns = {}
+    for cid, clip in clips.items():
+        text = file_name(template.replace("{version}", ver).replace("{date}", day), clip["label"], 0, timeline)
+        patterns[cid] = re.compile(re.escape(text).replace(ver, r"(\d+)").replace(day, r"[^\\/]*"))
+    table = {}
+    places = [folder] + [os.path.join(folder, e) for e in os.listdir(folder) if os.path.isdir(os.path.join(folder, e))]
+    for place in places:
+        for f in os.listdir(place):
+            if f.endswith(".orbit.json"):
+                stem = f[:-len(".orbit.json")]
+                for cid, pattern in patterns.items():
+                    hit = pattern.fullmatch(stem)
+                    if hit and hit.groups():
+                        table[cid] = max(table.get(cid, 0), int(hit.group(1)))
     return table
 
 
@@ -527,6 +549,7 @@ def log_file():
 
 
 def reset_log_folder():
+    flush_log()
     try:
         os.remove(LOG_LOCATION)
     except OSError:
@@ -534,6 +557,7 @@ def reset_log_folder():
 
 
 def set_log_folder(folder):
+    flush_log()
     os.makedirs(HOME, exist_ok=True)
     with open(LOG_LOCATION, "w", encoding="utf-8") as f:
         json.dump({"version": 1, "folder": folder}, f, indent=2)
@@ -541,17 +565,56 @@ def set_log_folder(folder):
 
 def clear_log(resolve, cfg, log):
     """Empty orbit_log.txt. It is shared with the Premiere panel."""
+    flush_log()
     open(log_file(), "w", encoding="utf-8").close()
     log("Log file cleared. It is shared with the Premiere panel.")
 
 
+class LogWriter:
+    """Writes orbit_log.txt from its own thread. Opening and closing the file for every line cost about 3 seconds each
+    on some machines, and the export waited for every one of them."""
+
+    def __init__(self):
+        self.lines = collections.deque()
+        self.lock = threading.Lock()
+        self.thread = None
+
+    def add(self, line):
+        self.lines.append(line)
+        if self.thread is None or not self.thread.is_alive():
+            self.thread = threading.Thread(target=self.run, daemon=True)
+            self.thread.start()
+
+    def run(self):
+        while True:
+            time.sleep(0.5)
+            self.flush()
+
+    def flush(self):
+        with self.lock:
+            if not self.lines:
+                return
+            batch = []
+            while self.lines:
+                batch.append(self.lines.popleft())
+            try:
+                os.makedirs(log_folder(), exist_ok=True)
+                with open(log_file(), "a", encoding="utf-8") as f:
+                    f.write("".join(batch))
+            except OSError:
+                pass
+
+
+LOG_WRITER = LogWriter()
+
+
 def write_log(msg):
-    try:
-        os.makedirs(log_folder(), exist_ok=True)
-        with open(log_file(), "a", encoding="utf-8") as f:
-            f.write("%s  [Resolve]  %s\n" % (datetime.datetime.now().isoformat(" ", "seconds"), msg))
-    except OSError:
-        pass
+    LOG_WRITER.add("%s  [Resolve]  %s\n" % (datetime.datetime.now().isoformat(" ", "seconds"), msg))
+
+
+def flush_log():
+    """Everything logged so far is in the file when this returns."""
+    LOG_WRITER.flush()
 
 
 def show_in_media_pool(project, paths, notes, log):
@@ -774,7 +837,9 @@ def export_clips(resolve, cfg, log, selected=False):
     counts = {k: tl.GetTrackCount(k) for k in ("video", "audio")}   # restored afterwards
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
-    versions = version_table(root)   # read once; updated as each clip is exported
+    step(step="listing earlier exports", detail=root)
+    versions = version_table_fast(root, by_id, cfg["template"], manifest.get("timeline", ""))   # read once; updated per clip
+    step(step="starting the first clip", detail="")
     track_now = {}
     done = 0
     rendered, notes, switched, refused, suspect = [], {}, [], {}, []
@@ -1322,6 +1387,7 @@ def main(resolve, fusion, bmd):
     win.Show()
     disp.RunLoop()
     write_log("=" * 20 + " Resolve panel closed " + "=" * 20)
+    flush_log()
     win.Hide()
 
 
