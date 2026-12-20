@@ -1066,7 +1066,14 @@ def main(resolve, fusion, bmd):
     def drain(ev=None):
         batch = []
         while waiting:
-            batch.append(waiting.popleft())
+            item = waiting.popleft()
+            if callable(item):   # something for the panel's own thread to do, in order
+                if batch:
+                    show("\n".join(batch), batch[-1])
+                    batch = []
+                item()
+            else:
+                batch.append(item)
         if batch:
             show("\n".join(batch), batch[-1])   # one screen update for every line waiting, not one each
 
@@ -1119,8 +1126,7 @@ def main(resolve, fusion, bmd):
 
     def run(fn, name="Save settings"):
         def handler(ev):
-            if running():
-                log("An export is running. Press STOP first.")
+            if busy():
                 return
             ui_items["log"].PlainText = ""
             try:
@@ -1167,39 +1173,63 @@ def main(resolve, fusion, bmd):
     win.On.tabs.CurrentChanged = switch
     win.On.preset.CurrentIndexChanged = preset_changed
     win.On.swatch.CurrentIndexChanged = theme_changed
-    win.On.relayer.Clicked = run(relayer, "Relayer")
+    def launch(name, call, after=None):
+        """Run `call` on its own thread so the panel can still hear STOP. The first line is shown at once, before
+        anything slow, so nobody presses a button twice."""
+        msg = "Pressed: %s. Orbit is working. Wait for Finished or Stopped before pressing anything else." % name
+        write_log(msg)
+        show(msg)
+        CANCEL.clear()
+
+        def work():
+            try:
+                timed(name, call, log)
+            except Stopped:
+                pass   # export_clips already said where it stopped
+            except Exception as exc:
+                log("STOPPED: %s" % describe(exc, resolve, cfg))
+            finally:
+                CANCEL.clear()
+                if after:
+                    waiting.append(after)
+        worker["thread"] = threading.Thread(target=work, daemon=True)
+        worker["thread"].start()
+        try:
+            timer.Start()
+        except Exception:
+            pass
+
+    def busy():
+        drain()
+        if running():
+            log("Orbit is already working. Wait for it to finish, or press STOP.")
+            return True
+        return False
+
     def start_export(selected):
-        """The export runs on its own thread so the panel can still hear STOP."""
         def handler(ev):
-            drain()
-            if running():
-                log("An export is already running. Press STOP first.")
+            if busy():
                 return
             ui_items["log"].PlainText = ""
-            name = "Export selected clips" if selected else "Export graded clips"
             try:
                 gather()
             except Exception as exc:
                 log("STOPPED: %s" % describe(exc, resolve, cfg))
                 return
-            CANCEL.clear()
-
-            def work():
-                try:
-                    timed(name, lambda: export_clips(resolve, cfg, log, selected), log)
-                except Stopped:
-                    pass   # export_clips already said where it stopped
-                except Exception as exc:
-                    log("STOPPED: %s" % describe(exc, resolve, cfg))
-                finally:
-                    CANCEL.clear()
-            worker["thread"] = threading.Thread(target=work, daemon=True)
-            worker["thread"].start()
-            try:
-                timer.Start()
-            except Exception:
-                pass
+            launch("Export selected clips" if selected else "Export graded clips",
+                   lambda: export_clips(resolve, cfg, log, selected))
         return handler
+
+    def start_relayer(ev):
+        if busy():
+            return
+        ui_items["log"].PlainText = ""
+        try:
+            gather()
+        except Exception as exc:
+            log("STOPPED: %s" % describe(exc, resolve, cfg))
+            return
+        launch("Relayer", lambda: relayer(resolve, cfg, log))
 
     def stop(ev):
         drain()
@@ -1213,6 +1243,7 @@ def main(resolve, fusion, bmd):
             pass
         log("STOP pressed. Cancelling the render in progress; nothing further will start.")
 
+    win.On.relayer.Clicked = start_relayer
     win.On.exportTimeline.Clicked = start_export(False)
     win.On.exportSelected.Clicked = start_export(True)
     win.On.stop.Clicked = stop
@@ -1259,6 +1290,8 @@ def main(resolve, fusion, bmd):
         ui_items["video"].ToolTip = ui_items["video"].Text or folder
 
     def pick_xml(ev):
+        if busy():
+            return
         ui_items["log"].PlainText = ""
         try:
             gather()
@@ -1268,8 +1301,7 @@ def main(resolve, fusion, bmd):
             chosen = fusion.RequestFile(start, "", {"FReqS_Title": "Pick the XML from Premiere",
                                                        "FReqS_Filter": "XML files (*.xml)|*.xml"})
             if chosen:
-                timed("Import XML", lambda: import_xml(resolve, cfg, log, str(chosen)), log)
-                show_defaults()
+                launch("Import XML", lambda: import_xml(resolve, cfg, log, str(chosen)), after=show_defaults)
         except Exception as exc:
             log("STOPPED: %s" % describe(exc, resolve, cfg))
 

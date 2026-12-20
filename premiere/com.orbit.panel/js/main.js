@@ -287,6 +287,7 @@
     var took = function () { var s = (Date.now() - began) / 1000; return s < 90 ? s.toFixed(1) + 's' : Math.floor(s / 60) + 'm ' + Math.round(s % 60) + 's'; };
     fileLog('-------------------- ' + name + ' --------------------');
     log('Started: ' + name + ' at ' + clock());
+    log('Working. The buttons are off until this says Finished or Stopped, so there is no need to press again.');
     STEP = 'starting';
     var failedRun = false;
     Promise.resolve().then(save).then(task).catch(function (e) {

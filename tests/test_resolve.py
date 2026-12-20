@@ -328,10 +328,11 @@ class W:
     def __setattr__(s,k,v): s.p[k]=v
 class UI:
     def __getattr__(s,k): return W
+HANDLERS={}
 class On:
     def __getattr__(s,k):
         assert k in ids, "handler for missing control "+k
-        return W.__new__(W) if False else type("H",(),{})()
+        return HANDLERS.setdefault(k,type("H",(),{})())
 class Win:
     On=On(); 
     def GetItems(s): return ids
@@ -349,6 +350,15 @@ class Empty:
     def GetCurrentProject(s): return None
 m.main(Empty(),Fu(),BMD())
 assert "#7b8cff" in ids["importXml"].p["StyleSheet"] or "#000000" in ids["importXml"].p["StyleSheet"]
+# every slow button writes its first line at once, then works on its own thread; a second press is refused
+import time as _t
+ids["log"].p["PlainText"]=""
+HANDLERS["relayer"].Clicked(None)
+assert "Pressed: Relayer" in ids["log"].p["PlainText"], ids["log"].p["PlainText"]
+HANDLERS["exportTimeline"].Clicked(None); HANDLERS["importXml"].Clicked(None)
+_t.sleep(1.0)
+txt=ids["log"].p["PlainText"]; print(txt[:400])
+assert "Pressed: Relayer" in txt
 print("WINDOW OK")
 
 # export order, counter and full-context errors
