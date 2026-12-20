@@ -408,11 +408,10 @@ def next_version(folder, clip_key, table=None):
     return (table if table is not None else version_table(folder)).get(clip_key, 0) + 1
 
 
-def export_folder(root, timeline_name, now=None):
-    """A new folder for this export: <timeline>_<date>_<time>, inside the graded folder."""
-    base = re.sub(r"_relayered_\d{6}$", "", timeline_name)
-    base = re.sub(r'[<>:"/\\|?*]', "_", base).strip(" .") or "export"
-    return os.path.join(root, "%s_%s" % (base, (now or datetime.datetime.now()).strftime("%Y-%m-%d_%H%M%S")))
+def export_folder(root, selected=False, now=None):
+    """A new folder for this export, inside the graded folder: timeline_<date>_<time> for the whole
+    timeline, selected_<date>_<time> for a few clips, so the two are easy to tell apart."""
+    return os.path.join(root, "%s_%s" % ("selected" if selected else "timeline", (now or datetime.datetime.now()).strftime("%Y-%m-%d_%H%M%S")))
 
 
 def file_name(template, label, version, timeline):
@@ -844,7 +843,7 @@ def export_clips(resolve, cfg, log, selected=False):
     by_id = {c["id"]: c for c in manifest["clips"]}
     mark_range = marked_range(tl) if selected else None   # checked first, so a missing range leaves no empty folder behind
     root = graded_folder(cfg, manifest_path)
-    folder = export_folder(root, tl.GetName())   # every export gets its own folder, made once the checks pass
+    folder = export_folder(root, selected)   # every export gets its own folder, made once the checks pass
     fps = timeline_fps(tl)
 
     videos = list(items(tl, "video"))

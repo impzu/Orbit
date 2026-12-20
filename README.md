@@ -114,7 +114,8 @@ H:\FilmName\Adobe\
       cut_2026-12-20_034607\       the graded clips and their .orbit.json files
 ```
 
-- Every export gets its own timestamped folder, so an older export is never overwritten.
+- Every export gets its own timestamped folder, so an older export is never overwritten. Resolve names them `timeline_<date>_<time>` (whole timeline) or `selected_<date>_<time>` (just the clips between your In and Out).
+- Inside each nest the original picture is on V1 (switched off) and the graded picture is on V2. The nest keeps the original's label color and effects.
 - Graded files are named `COLOR_<clip>_v01`. The version goes up each time the same clip is exported again.
   Premiere's import uses each clip's newest graded file from any of those folders, so re-exporting only a few clips works.
 - Keep the small `.orbit.json` file beside each graded clip. Premiere reads it.

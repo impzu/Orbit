@@ -29,6 +29,7 @@ const A=item('/m/A001.mp4','A001.mp4'),B=item('/m/A002.mp4','A002.mp4'),C=item('
 clip(main.v.a,0,A,0,2,5,50);clip(main.a.a,0,A,0,2,5);clip(main.v.a,0,B,2,5,1,100);clip(main.a.a,0,B,2,5,1);
 clip(main.v.a,0,C,5,7,0,100);                       // no audio at all
 clip(main.v.a,0,D,7,9,0,100);clip(main.a.a,0,D,7.5,9.5,0.5);   // audio is half a second late
+clip(main.v.a,2,item('/m/A005.mp4','A005.mp4'),9,11,0,100);   // on V3: must end up on V1 inside its nest
 clip(main.v.a,1,M,0,9,0,100);clip(main.a.a,1,M,0,9,0);   // a clip and music that cover every nest range
 main.v.a[0].arr[1].disabled=true; main.a.a[0].arr[1].disabled=true;
 const bins=[];const root={get children(){return list(bins)},createBin(n){const b={name:n,type:2,kids:[],get children(){return list(this.kids)},createBin(m){const c={name:m,type:2,kids:[],get children(){return list(this.kids)},createBin:b.createBin};this.kids.push(c);return c}};bins.push(b);return b}};
@@ -44,13 +45,13 @@ const list1=call('orbitPrepare',{mode:'timeline'});
 const names=list1.clips.map(c=>c.name);
 assert.deepStrictEqual(names.slice(0,4),['A001.mp4','A002.mp4','A003.mp4','A004.mp4']);
 const subsBefore=seqs.length;
-for(const c of list1.clips.filter(c=>c.track===1)){
+for(const c of list1.clips.filter(c=>c.track===1||c.track===3)){
   const r=call('orbitNest',{seqId:list1.seqId,bin:'NESTS',job:{track:c.track,start:c.start,label:c.name.split('.')[0],color:'/g/'+c.name,disabled:c.disabled,labelIndex:6}});
   console.log(c.name,JSON.stringify(r));
 }
 const copy=seqs.find(s=>s.name==='cut_COLOR_v1');
 assert.strictEqual(bins[0].name,'ORBIT');const nb=bins[0].kids.find(k=>k.name==='NESTS'),gb=bins[0].kids.find(k=>k.name==='GRADED');assert.ok(nb&&gb,'ORBIT/NESTS and ORBIT/GRADED exist');const subs=nb.kids.filter(k=>k.seq).map(k=>k.seq);
-assert.strictEqual(subs.length,4);
+assert.strictEqual(subs.length,5);
 // Only the clip's own picture and audio are inside each nest: the original (off), plus the graded file.
 for(const sub of subs){
   const vids=sub.v.a.flatMap(t=>t.arr), auds=sub.a.a.flatMap(t=>t.arr);
@@ -74,7 +75,7 @@ for(const sub of subs){
   const tops=sub.v.a.flatMap((t,ti)=>t.arr.map(c=>({c,ti}))), orig=tops.filter(x=>!/^\/g\//.test(x.c.projectItem.path)), graded=tops.filter(x=>/^\/g\//.test(x.c.projectItem.path));
   assert(orig.length===1&&graded.length===1,'one original and one graded in '+sub.name);
   assert(orig[0].c.disabled===true,'original picture is off in '+sub.name);
-  assert(graded[0].ti>orig[0].ti,'graded is above the original in '+sub.name);
+  assert(orig[0].ti===0&&graded[0].ti===1,'original on V1 and graded on V2 in '+sub.name+' ('+orig[0].ti+','+graded[0].ti+')');
   assert(graded[0].c.start.seconds===0,'graded starts with the original in '+sub.name);
 }
 console.log('HOST OK (mock)');

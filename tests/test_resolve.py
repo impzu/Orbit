@@ -117,7 +117,7 @@ assert all(json.loads(mk["customData"][len(m.MARK):]).keys()=={"id","manifest"} 
 m.export_clips(R(p),cfg,out.append); m.export_clips(R(p),cfg,out.append)
 import glob
 def gfind(name): return glob.glob(d+"/GRADED/*/"+name)
-stamps=[x for x in os.listdir(d+"/GRADED")]; assert len(stamps)==1 and stamps[0].startswith("cut_") and os.path.isdir(d+"/GRADED/"+stamps[0]), stamps
+stamps=[x for x in os.listdir(d+"/GRADED")]; assert len(stamps)==1 and stamps[0].startswith("timeline_") and os.path.isdir(d+"/GRADED/"+stamps[0]), stamps
 names=sorted(os.path.basename(f) for f in glob.glob(d+"/GRADED/*/*")); print(names)
 assert "COLOR_A001_02_v02.orbit.json" in names
 s,off=[x for x in p.renders if x[0]["CustomName"]=="COLOR_A002_v01"][0]; assert s["MarkIn"]==v[1].start and s["MarkOut"]==v[1].GetEnd()-1 and s["ExportAudio"] is False and "AudioBitDepth" not in s
@@ -265,8 +265,8 @@ except RuntimeError as e: assert "overlaps" in str(e), e
 assert len(p.renders)==n0; v[1].start=was; tl.allow_overlap=False
 # timestamped export folders and the last location
 import datetime as _dt
-assert m.export_folder("/G","cut_relayered_101500",_dt.datetime(2026,12,20,3,46,7))==os.path.join("/G","cut_2026-12-20_034607")
-assert m.export_folder("/G","a/b:c",_dt.datetime(2026,1,2,3,4,5))==os.path.join("/G","a_b_c_2026-01-02_030405")
+assert m.export_folder("/G",False,_dt.datetime(2026,12,20,3,46,7))==os.path.join("/G","timeline_2026-12-20_034607")
+assert m.export_folder("/G",True,_dt.datetime(2026,1,2,3,4,5))==os.path.join("/G","selected_2026-01-02_030405")
 root=tempfile.mkdtemp(); os.makedirs(root+"/cut_2026-12-20_030000"); json.dump({"id":"k","version":3},open(root+"/cut_2026-12-20_030000/x.orbit.json","w"))
 json.dump({"id":"k","version":1},open(root+"/old.orbit.json","w")); assert m.next_version(root,"k")==4 and m.next_version(root,"other")==1
 # the same table from file names alone, with no file reads

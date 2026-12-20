@@ -297,6 +297,54 @@ function orbitPrune(nest, key, vt, tol, keepAudio) {
   return { video: keepV, audio: keepA, removed: drop.length };
 }
 
+/* Unlocks every track in the nest, so nothing carried over from the timeline's locked layers blocks the edits. */
+function orbitUnlock(nest) {
+  try {
+    var q = orbitQE(nest), k;
+    for (k = 0; k < q.numVideoTracks; k++) { try { q.getVideoTrackAt(k).setLock(false); } catch (e) {} }
+    for (k = 0; k < q.numAudioTracks; k++) { try { q.getAudioTrackAt(k).setLock(false); } catch (e2) {} }
+  } catch (e3) {}
+}
+
+/* A finished nest holds the original picture on V1 and the graded picture on V2 and nothing else. */
+function orbitCleanNest(nest, top) {
+  var drop = [];
+  orbitEach(nest.videoTracks, function (c, t) { if (t > top) drop.push(c); });
+  orbitEach(nest.audioTracks, function (c) { drop.push(c); });
+  for (var i = 0; i < drop.length; i++) { try { drop[i].remove(false, false); } catch (e) {} }
+  return drop.length;
+}
+
+/* Transitions touching the start or end of a clip, so they can be put back on the nest that replaces it.
+   Premiere's QE interface is the only way to see them. Best effort: a failure only means a warning. */
+function orbitTransitionsAround(seq, track, start, end) {
+  var out = [];
+  try {
+    var q = orbitQE(seq), t = q.getVideoTrackAt(track), tol = 0.03;
+    for (var i = 0; i < t.numItems; i++) {
+      var it = t.getItemAt(i);
+      if (it.type !== 'Transition') continue;
+      var s = Number(it.start.secs), e = Number(it.end.secs);
+      if (s <= start + tol && e >= start - tol) out.push({ name: it.name, dur: e - s, atStart: true });
+      else if (e >= end - tol && s <= end + tol) out.push({ name: it.name, dur: e - s, atStart: false });
+    }
+  } catch (e) {}
+  return out;
+}
+function orbitTc(seconds, fps) {
+  var base = Math.round(fps), total = Math.max(1, Math.round(seconds * fps)), z = function (n) { return (n < 10 ? '0' : '') + n; };
+  return '00:00:' + z(Math.floor(total / base)) + ':' + z(total % base);
+}
+function orbitAddTransitions(seq, track, start, list, fps, warnings) {
+  for (var i = 0; i < list.length; i++) {
+    try {
+      var item = orbitQEItem(seq, 'video', track, start), tr = qe.project.getVideoTransitionByName(list[i].name);
+      if (!item || !tr) throw new Error('not found');
+      item.addTransition(tr, list[i].atStart, orbitTc(list[i].dur, fps));
+    } catch (e) { warnings.push('could not put the transition "' + list[i].name + '" back on the nest; add it by hand'); }
+  }
+}
+
 // Writes one line to the shared orbit_log.txt right away, so if Premiere hangs the last line names the step.
 function orbitTrace(msg) {
   try {
@@ -316,6 +364,8 @@ function orbitReadBack(item) {
   try { return { i: item.getInPoint(4).seconds, o: item.getOutPoint(4).seconds }; } catch (e) { return null; }
 }
 
+var ORBIT_DEFAULT_LABEL = 7;
+
 function orbitNest(a) {
   return orbitRun(a, function (args) {
     var job = args.job, seq = orbitSeq(args.seqId), warnings = [], step = 'finding the clip';
@@ -330,7 +380,7 @@ function orbitNest(a) {
       orbitTrace(job.label + ': this is a nested sequence, skipping it');
       return { skipped: true, warnings: [], audio: 'linked' };
     }
-    var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, origOut = video.outPoint.seconds;
+    var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, origOut = video.outPoint.seconds, length = end - start;
     orbitTrace(job.label + ': looking up speed, label and audio');
     var key = orbitKey(video.projectItem), speed = video.getSpeed() || 1, reversed = !!video.isSpeedReversed();
     var label = video.projectItem.getColorLabel(), size = orbitSourceSize(video.projectItem);
@@ -365,7 +415,8 @@ function orbitNest(a) {
     nest.name = 'NEST_' + job.label;
     var nestItem = nest.projectItem, bin = orbitBin('ORBIT/NESTS'), gradedBin = orbitBin('ORBIT/GRADED');
     nestItem.moveBin(bin);
-    var wantLabel = (typeof job.labelIndex === 'number' && job.labelIndex >= 0) ? job.labelIndex : label;
+    // The clip's own label colour from the XML; if the XML had none, the default video label (slot 7, A-Roll in the project's label preset).
+    var wantLabel = (typeof job.labelIndex === 'number' && job.labelIndex >= 0) ? job.labelIndex : ORBIT_DEFAULT_LABEL;
     nestItem.setColorLabel(wantLabel);
     orbitTrace(job.label + ': label colour set to ' + wantLabel + ' (reads back as ' + nestItem.getColorLabel() + ')');
     if (size) {
@@ -375,6 +426,7 @@ function orbitNest(a) {
       nest.setSettings(st);
     } else warnings.push('source size unknown; check framing');
 
+    orbitUnlock(nest);
     step = 'keeping only ' + job.label + ' in the nest'; orbitTrace(job.label + ': ' + step);
     var kept = orbitPrune(nest, key, vt, tol * 2, false);
     if (!kept.video) throw new Error('The nest for ' + job.label + ' does not contain the clip. Premiere cut it from the wrong place.');
@@ -384,7 +436,21 @@ function orbitNest(a) {
     step = 'lining the original up inside the nest'; orbitTrace(job.label + ': ' + step);
     function place(c) { if (Math.abs(c.start.seconds) > 1e-6) c.move(orbitAt(-c.start.seconds)); }
     place(kept.video.c);
+    if (innerTrack !== 0) {
+      // The original always sits on V1 inside the nest and the graded picture on V2.
+      var pi0 = video.projectItem;
+      pi0.setInPoint(origIn, 4); pi0.setOutPoint(origOut, 4);
+      nest.overwriteClip(pi0, orbitAt(0), 0, 0);
+      try { pi0.clearInPoint(4); pi0.clearOutPoint(4); } catch (e2) {}
+      try { kept.video.c.remove(false, false); } catch (e4) {}
+      var onV1 = null;
+      orbitEach(nest.videoTracks, function (c, t) { if (t === 0 && Math.abs(c.start.seconds) < tol * 2) onV1 = c; });
+      if (!onV1) throw new Error('Could not move the original picture to V1 inside the nest.');
+      kept.video = { c: onV1, t: 0 };
+      innerTrack = 0;
+    }
     kept.video.c.disabled = true;     // the graded picture replaces it
+    if (kept.video.c.end.seconds > length + tol) { try { kept.video.c.end = orbitAt(length); } catch (e5) {} }
 
     step = 'adding tracks in the nest'; orbitTrace(job.label + ': ' + step);
     var top = innerTrack + 1;
@@ -392,7 +458,6 @@ function orbitNest(a) {
     if (needV > 0) orbitQE(nest).addTracks(needV, nest.videoTracks.numTracks, 0);
 
     step = 'adding the graded picture'; orbitTrace(job.label + ': ' + step);
-    var length = end - start;
     nest.overwriteClip(orbitImport(job.color, gradedBin), orbitAt(0), top, top);
     // Picture only: anything with sound that came in with the graded file is taken out again.
     var strays = [];
@@ -407,8 +472,12 @@ function orbitNest(a) {
     });
     if (gradedEnd < length - tol * 1.5) warnings.push('the graded picture ends ' + Math.round((length - gradedEnd) / orbitFrame) + ' frames before the clip does');
 
+    var cleared = orbitCleanNest(nest, top);
+    if (cleared) warnings.push(cleared + ' stray pieces were cleared from the nest');
+
     step = 'putting the nest on the timeline'; orbitTrace(job.label + ': ' + step);
     var videoFx = orbitSnapshot(video, warnings);
+    var transitions = orbitTransitionsAround(seq, vt, start, end);
     var aTrack = 0;   // the nest has no audio, so this never writes sound
     video.remove(false, false);
     if (audio.length && orbitPartners(seq, key, start, tol).length < audio.length) warnings.push('the original audio may have been removed with the picture. Use Edit > Undo if the sound is gone');
@@ -430,6 +499,7 @@ function orbitNest(a) {
     step = 'copying effects'; orbitTrace(job.label + ': ' + step);
     var mapTime = function (k) { return (k - origIn) / speed; };
     orbitApply(videoFx, placedV, seq, 'video', vt, mapTime, warnings);
+    orbitAddTransitions(seq, vt, start, transitions, fps, warnings);
     var off = job.disabled || '';
     placedV.disabled = off.indexOf('V') >= 0;
     if (oldIn !== null && Number(oldIn) >= 0) seq.setInPoint(Number(oldIn));
