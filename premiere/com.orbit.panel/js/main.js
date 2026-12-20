@@ -310,6 +310,14 @@
       require('child_process').spawn(opener, [path.normalize(dir)], { detached: true });
     }, 'Open folder');
   };
+  $('logPath').value = path.join(PATHS.home, 'orbit_log.txt');
+  $('clearLog').onclick = function () {
+    run(function () {
+      fs.mkdirSync(PATHS.home, { recursive: true });
+      fs.writeFileSync(path.join(PATHS.home, 'orbit_log.txt'), '');
+      log('Log file cleared. It is shared with the Resolve panel.', 'ok');
+    }, 'Clear log');
+  };
   $('testFfmpeg').onclick = function () {
     run(function () {
       var r = require('child_process').spawnSync(cfg.ffmpeg, ['-version'], { encoding: 'utf8' });

@@ -73,6 +73,7 @@ The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which t
 | Use original audio in nests | Premiere (Main tab) | Play the clip's own audio inside the nest instead of the audio Resolve rendered (off by default) |
 | Gap between clips | Resolve | Space between clips after Relayer, in seconds (default 1) |
 | Theme color | both | Accent color of the panel. Violet is the default |
+| Clear log | both (Settings) | Empties `orbit_log.txt`, the one log file both panels share |
 
 Leave the folder boxes empty to use the defaults. Orbit makes an `orbit` folder next to your Premiere project file:
 
@@ -150,8 +151,8 @@ mode: the picture should be black.
   which does what Orbit always did. You can set resolution, frame rate, quality or bitrate, encoding profile,
   multi-pass, network optimization, alpha, color and gamma tags, and the audio codec, bit depth and sample rate.
   If Resolve refuses an option, that clip still renders and the log says which value it ignored.
-- **23.976 and other non-whole frame rates:** a 1 second buffer is 24 frames at 23.976. Premiere now snaps every
-  nest position to whole frames, so clips no longer land a frame off.
+- **23.976 and other non-whole frame rates:** a 1 second buffer is 24 frames at 23.976. Orbit snaps every
+  nest position to whole frames, so clips do not land a frame off.
 - **Still images** are graded and exported too, as ProRes 4444 so transparent areas stay transparent.
 - **If one clip fails to export,** the others still render. The log ends with a `NOT EXPORTED` list, and Orbit
   stops only after three failures in a row.
@@ -160,6 +161,12 @@ mode: the picture should be black.
 - **Left out:** titles, graphics, color mattes and adjustment layers. The log lists each one.
 - **New grade versions:** import again from your original timeline; clips already nested are skipped.
 - Keep the small `.orbit.json` file beside each graded clip. Premiere reads it.
+
+## Known issues
+- **Premiere can freeze partway through a long import** (seen after about 38 of 81 nests on a 4K timeline). Orbit now
+  pauses between nests, saves the project every 10 nests, and writes every step to `orbit_log.txt`, so a freeze names
+  its step. The cause is still being tracked down. If it happens, send the log.
+- Orbit is Windows only for now.
 
 ## Troubleshooting
 | Problem | Try |
@@ -173,6 +180,7 @@ mode: the picture should be black.
 | A panel closes or Premiere stops responding | Send `%APPDATA%\orbit\orbit_log.txt`. Both panels add to this one file and never clear it. Each time a panel opens, and each action, gets a marker line (`[Premiere]` or `[Resolve]`) |
 | `CHECK`, `FAILED` or `NOT EXPORTED` in the Resolve log | Check the clips it names. Send the log if it keeps happening |
 | Anything that says `STOPPED` | Copy the message from the log into a GitHub issue |
+| Premiere stops responding partway through **Import** | Known issue (see below). Force-close Premiere, delete the half-made `_COLOR` copy, and import again |
 
 ## What's in this repo
 | Path | Contents |

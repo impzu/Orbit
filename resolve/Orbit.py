@@ -664,6 +664,13 @@ def import_xml(resolve, cfg, log, path):
     log("Next: press Relayer.")
 
 
+def clear_log(resolve, cfg, log):
+    """Empty orbit_log.txt. It is shared with the Premiere panel."""
+    os.makedirs(HOME, exist_ok=True)
+    open(os.path.join(HOME, "orbit_log.txt"), "w", encoding="utf-8").close()
+    log("Log file cleared. It is shared with the Premiere panel.")
+
+
 def write_log(msg):
     try:
         os.makedirs(HOME, exist_ok=True)
@@ -974,7 +981,7 @@ THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), 
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "saveAudio")
+ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "saveAudio", "clearLog")
 BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
 
 
@@ -1068,7 +1075,7 @@ def main(resolve, fusion, bmd):
                     text("You can use {name} {version} {timeline} {date}"),
                     ui.HGroup({"Weight": 0}, [ui.Label({"ID": "themeLabel", "Text": "Theme color", "MinimumSize": [150, 0], "Weight": 0}),
                                                ui.ComboBox({"ID": "swatch"}), field("theme")]),
-                    button("save", "Save settings"), status("statusSettings"), ui.VGap(0, 1)]),
+                    button("save", "Save settings"), button("clearLog", "Clear log file"), status("statusSettings"), ui.VGap(0, 1)]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
                     text("", ID="note")] + option_rows(VIDEO_OPTIONS) + [
@@ -1194,6 +1201,7 @@ def main(resolve, fusion, bmd):
     win.On.relayer.Clicked = run(relayer, "Relayer")
     win.On.export.Clicked = run(export_clips, "Export graded clips")
     win.On.save.Clicked = run(None)
+    win.On.clearLog.Clicked = run(clear_log, "Clear log")
     win.On.saveVideo.Clicked = run(None)
     win.On.saveAudio.Clicked = run(None)
     win.On.resetVideo.Clicked = reset(VIDEO_OPTIONS)

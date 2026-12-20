@@ -66,3 +66,13 @@ Checklist:
 - [x] Stage 2: Resolve flat Relayer, match by flatStart, gap setting, export order + counter, full-context errors, remove speed/black warnings (tests/test_resolve.py passes)
 - [x] Stage 3: Premiere nest keeps only one clip (prune), audio relink/rebuild, original-audio option, speed/reverse bake in handles.js (tests/test_bake.js, tests/test_host.js pass)
 - [x] Stage 4: error context in Premiere, README, tests, rescan (exact NTSC rates in ffmpeg), merged to main
+
+## Public release checklist
+- [ ] Fix the Premiere freeze during long imports (see README, Known issues)
+- [ ] Choose a license and add a `LICENSE` file
+- [ ] Rename the repository from `ColorsRoundtrip` to `orbit` and update the README clone URL
+- [ ] Add screenshots of both panels to the README
+- [ ] Test on a clean Windows machine (fresh Premiere 26, Resolve Studio, no dev tools)
+- [ ] Decide which Premiere and Resolve versions are supported, and say so
+- [ ] Tag a first release and add release notes
+- [ ] Remove the ALPHA banner when the full round trip is reliable
