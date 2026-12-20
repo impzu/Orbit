@@ -23,6 +23,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--go);outline-off
 button:disabled{opacity:.4;cursor:default}
 label{display:block;margin:12px 0 4px}
 label.check{display:flex;align-items:center;gap:8px;margin:0 0 10px;cursor:pointer}label.check input{width:auto;margin:0}
+.row.buttons{justify-content:flex-start;margin-top:6px}.row.buttons button.btn{flex:none}
 .row{display:flex;gap:6px}.row input{flex:1;min-width:0}.row button.btn{margin:0}
 input{font:inherit;background:#141414;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:6px 8px;width:100%}
 /* the clip strip: what one nest will contain */
@@ -59,7 +60,8 @@ input::placeholder{color:#7a7a7a}input:focus::placeholder{color:transparent}
   <label for="xml">XML folder</label><div class="row"><input id="xml" spellcheck="false"><button class="btn browse" data-for="xml">Browse</button></div>
   <label for="graded">Video folder (graded footage)</label><div class="row"><input id="graded" spellcheck="false"><button class="btn browse" data-for="graded">Browse</button></div>
   <label for="ffmpeg">ffmpeg</label><div class="row"><input id="ffmpeg"><button class="btn" id="testFfmpeg">Test</button></div>
-  <label for="clearLog">Log file</label><div class="row"><input id="logPath" readonly spellcheck="false"><button class="btn" id="clearLog">Clear log</button></div>
+  <label for="logPath">Log file</label><input id="logPath" readonly spellcheck="false">
+  <div class="row buttons"><button class="btn primary" id="setLog">Set Log</button><button class="btn" id="clearLog">Clear Log</button></div>
   <label for="theme" id="themeLabel">Theme color</label>
   <div class="swatches" id="swatches"></div>
   <input type="range" id="hue" min="0" max="359" aria-label="Theme color hue">

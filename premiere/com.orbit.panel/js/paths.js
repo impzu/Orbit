@@ -45,6 +45,19 @@
     fs.writeFileSync(path.join(home, 'last_export.json'), JSON.stringify(data, null, 2));
     return data;
   }
+  /* Where the log goes. Both panels read log_location.json each time they write, so Set Log in either one moves both. */
+  function logFolder() {
+    try {
+      var f = (JSON.parse(fs.readFileSync(path.join(home, 'log_location.json'), 'utf8')) || {}).folder;
+      if (f && fs.existsSync(f) && fs.statSync(f).isDirectory()) return f;
+    } catch (e) {}
+    return home;
+  }
+  function logFile() { return path.join(logFolder(), 'orbit_log.txt'); }
+  function setLogFolder(folder) {
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(path.join(home, 'log_location.json'), JSON.stringify({ version: 1, folder: folder }, null, 2));
+  }
   function folders(settings, project, projectFile) {
     var base = dir(project, projectFile), s = { xml: settings.xml || 'xml', graded: settings.graded || 'graded' };
     return { dir: base, xml: within(base, s.xml), graded: within(base, s.graded) };
@@ -62,7 +75,7 @@
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(path.join(home, 'orbit_premiere.json'), JSON.stringify(cfg, null, 2));
   }
-  var api = { home: home, dir: dir, read: read, write: write, boxes: boxes, readLast: readLast, writeLast: writeLast, folders: folders, loadConfig: loadConfig, saveConfig: saveConfig };
+  var api = { home: home, dir: dir, read: read, write: write, boxes: boxes, readLast: readLast, writeLast: writeLast, logFolder: logFolder, logFile: logFile, setLogFolder: setLogFolder, folders: folders, loadConfig: loadConfig, saveConfig: saveConfig };
   root.OrbitPaths = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : this);

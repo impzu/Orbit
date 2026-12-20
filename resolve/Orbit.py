@@ -485,17 +485,35 @@ def import_xml(resolve, cfg, log, path):
     log("Next: press Relayer.")
 
 
+LOG_LOCATION = os.path.join(HOME, "log_location.json")
+
+
+def log_folder():
+    """Where orbit_log.txt lives. log_location.json is shared with the Premiere panel, so Set Log in either moves both."""
+    folder = (load_json(LOG_LOCATION) or {}).get("folder", "")
+    return folder if folder and os.path.isdir(folder) else HOME
+
+
+def log_file():
+    return os.path.join(log_folder(), "orbit_log.txt")
+
+
+def set_log_folder(folder):
+    os.makedirs(HOME, exist_ok=True)
+    with open(LOG_LOCATION, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "folder": folder}, f, indent=2)
+
+
 def clear_log(resolve, cfg, log):
     """Empty orbit_log.txt. It is shared with the Premiere panel."""
-    os.makedirs(HOME, exist_ok=True)
-    open(os.path.join(HOME, "orbit_log.txt"), "w", encoding="utf-8").close()
+    open(log_file(), "w", encoding="utf-8").close()
     log("Log file cleared. It is shared with the Premiere panel.")
 
 
 def write_log(msg):
     try:
-        os.makedirs(HOME, exist_ok=True)
-        with open(os.path.join(HOME, "orbit_log.txt"), "a", encoding="utf-8") as f:
+        os.makedirs(log_folder(), exist_ok=True)
+        with open(log_file(), "a", encoding="utf-8") as f:
             f.write("%s  [Resolve]  %s\n" % (datetime.datetime.now().isoformat(" ", "seconds"), msg))
     except OSError:
         pass
@@ -821,11 +839,11 @@ def export_clips(resolve, cfg, log):
         log("NOT EXPORTED (%d): %s" % (len(failed), ", ".join(failed)))
 
 
-THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), ("Orange", "#ff8a5b"),
+THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Dark red", "#710000"), ("Blood red", "#e5383b"), ("Orange", "#ff8a5b"),
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "clearLog")
+ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "setLog")
 BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
 
 
@@ -918,7 +936,9 @@ def main(resolve, fusion, bmd):
                     text("You can use {name} {version} {timeline} {date}"),
                     ui.HGroup({"Weight": 0}, [ui.Label({"ID": "themeLabel", "Text": "Theme color", "MinimumSize": [150, 0], "Weight": 0}),
                                                ui.ComboBox({"ID": "swatch"}), field("theme")]),
-                    button("save", "Save settings"), button("clearLog", "Clear log file"), status("statusSettings"), ui.VGap(0, 1)]),
+                    row("Log file", ui.LineEdit({"ID": "logPath", "Text": log_file(), "ReadOnly": True})),
+                    ui.HGroup({"Weight": 0}, [button("setLog", "Set Log"), button("clearLog", "Clear Log"), ui.HGap(0, 1)]),
+                    button("save", "Save settings"), status("statusSettings"), ui.VGap(0, 1)]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
                     text("", ID="note")] + option_rows(VIDEO_OPTIONS) + [
@@ -1041,6 +1061,20 @@ def main(resolve, fusion, bmd):
     win.On.export.Clicked = run(export_clips, "Export graded clips")
     win.On.save.Clicked = run(None)
     win.On.clearLog.Clicked = run(clear_log, "Clear log")
+
+    def set_log(ev):
+        """Pick the folder that holds orbit_log.txt. The Premiere panel follows it. The old file stays where it was."""
+        try:
+            before = log_file()
+            chosen = fusion.RequestDir(log_folder())
+            if not chosen:
+                return log("Log location not changed.")
+            set_log_folder(str(chosen))
+            ui_items["logPath"].Text = log_file()
+            log("Log file is now %s%s" % (log_file(), "\nThe old log stays at %s." % before if before != log_file() else ""))
+        except Exception as exc:
+            log("STOPPED: %s" % describe(exc, resolve, cfg))
+    win.On.setLog.Clicked = set_log
     win.On.saveVideo.Clicked = run(None)
     win.On.resetVideo.Clicked = reset(VIDEO_OPTIONS)
     win.On.browseVideo.Clicked = browse("video")

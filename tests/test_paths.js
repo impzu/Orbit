@@ -22,4 +22,8 @@ assert.strictEqual(H.latestGraded(root, 'nope'), null); assert.strictEqual(H.lat
 P.writeLast({ project: 'Film', xml: '/x/cut_1', xmlRoot: '/x', graded: '/g', gradedRoot: '/g' });
 const l = P.readLast(); assert(l.project === 'Film' && l.xmlRoot === '/x' && l.gradedRoot === '/g' && l.updated);
 P.writeLast({ graded: '/g/new' }); assert.strictEqual(P.readLast().gradedRoot, '/g'); assert.strictEqual(P.readLast().graded, '/g/new');
+const lg = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitlog-'));
+assert.strictEqual(P.logFile(), path.join(P.home, 'orbit_log.txt'));
+P.setLogFolder(lg); assert.strictEqual(P.logFile(), path.join(lg, 'orbit_log.txt'));
+P.setLogFolder(path.join(lg, 'gone')); assert.strictEqual(P.logFile(), path.join(P.home, 'orbit_log.txt'));
 console.log('PATHS OK');

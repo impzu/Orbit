@@ -71,7 +71,7 @@ The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which t
 | Export preset | Resolve | See below |
 | Gap between clips | Resolve | Space between clips after Relayer, in seconds (default 1) |
 | Theme color | both | Accent color of the panel. Violet is the default |
-| Clear log | both (Settings) | Empties `orbit_log.txt`, the one log file both panels share |
+| Set Log, Clear Log | both (Settings) | Set Log picks the folder for `orbit_log.txt`, the one log file both panels share (the other panel follows). Clear Log empties it |
 
 Leave the folder boxes empty to use the defaults. Orbit makes an `orbit` folder next to your Premiere project file:
 

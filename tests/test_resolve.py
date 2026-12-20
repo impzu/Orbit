@@ -264,6 +264,14 @@ m.HOME=tempfile.mkdtemp(); m.LAST_EXPORT=os.path.join(m.HOME,"last_export.json")
 m.write_last(gradedRoot=root,xml=root); assert m.read_last()["gradedRoot"]==root
 assert m.default_video_folder(dict(m.DEFAULTS),"nothing here","P")==root, "the box shows the last graded location when no clip list matches"
 os.rmdir(root+"/cut_2026-12-20_030000") if False else None
+# shared log location
+lg=tempfile.mkdtemp(); m.HOME=tempfile.mkdtemp(); m.LOG_LOCATION=os.path.join(m.HOME,"log_location.json")
+assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt")
+m.set_log_folder(lg); assert m.log_file()==os.path.join(lg,"orbit_log.txt")
+m.write_log("hello"); assert "[Resolve]  hello" in open(os.path.join(lg,"orbit_log.txt")).read()
+m.clear_log(None,None,lambda *_:None); assert open(os.path.join(lg,"orbit_log.txt")).read()==""
+m.set_log_folder(lg+"/gone"); assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt"), "a missing folder falls back"
+assert [n for n,_ in m.THEMES][1:4]==["Pink","Dark red","Blood red"] and dict(m.THEMES)["Dark red"]=="#710000"
 print("RESOLVE OK")
 
 # build the whole window against a stand-in UIManager, so every ID the code touches exists
