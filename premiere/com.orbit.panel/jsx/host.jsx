@@ -278,6 +278,7 @@ function orbitAudioFor(seq, video, key, tol) {
    tracks or neighbours is removed. Returns what is left. */
 function orbitPrune(nest, key, vt, tol, keepAudio) {
   var drop = [], keepV = null, keepA = [];
+  orbitTrace('prune: scanning ' + nest.videoTracks.numTracks + ' video and ' + nest.audioTracks.numTracks + ' audio tracks');
   orbitEach(nest.videoTracks, function (c, t) {
     var mine = c.projectItem && orbitKey(c.projectItem) === key && Math.abs(c.start.seconds) < tol;
     if (mine && (!keepV || (t === vt && keepV.t !== vt))) { if (keepV) drop.push(keepV.c); keepV = { c: c, t: t }; }
@@ -287,7 +288,9 @@ function orbitPrune(nest, key, vt, tol, keepAudio) {
     if (keepAudio && c.projectItem && orbitKey(c.projectItem) === key && Math.abs(c.start.seconds) < tol) keepA.push({ clip: c, track: t });
     else drop.push(c);
   });
+  orbitTrace('prune: removing ' + drop.length + ' pieces');
   for (var i = 0; i < drop.length; i++) { try { drop[i].remove(false, false); } catch (e) {} }
+  orbitTrace('prune: done');
   return { video: keepV, audio: keepA, removed: drop.length };
 }
 
@@ -300,6 +303,10 @@ function orbitTrace(msg) {
     f.write(d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + '  [Premiere]    ... ' + msg + '\n');
     f.close();
   } catch (e) {}
+}
+
+function orbitSave() {
+  return orbitRun('({})', function () { orbitTrace('saving the project'); app.project.save(); return { ok: true }; });
 }
 
 function orbitReadBack(item) {

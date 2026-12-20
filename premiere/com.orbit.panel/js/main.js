@@ -269,6 +269,12 @@
       }
       failed = 0;
       $('progress').value = (i + 1) / jobs.length;
+      // Give Premiere a moment to finish its own background work, and save every 10 nests so a crash loses little.
+      if ((i + 1) % 10 === 0 && i + 1 < jobs.length) {
+        log('... saving the project and pausing 3 s (' + (i + 1) + '/' + jobs.length + ' done)');
+        try { await host('orbitSave', {}); } catch (e) { log('Could not save the project: ' + e.message, 'warn'); }
+        await new Promise(function (r) { setTimeout(r, 3000); });
+      } else await new Promise(function (r) { setTimeout(r, 400); });
     }
     await host('orbitShow', { seqId: list.seqId });
     log('Finished: ' + done + ' of ' + list.clips.length + ' clips.', 'ok');
