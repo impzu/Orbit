@@ -1,4 +1,4 @@
-# Alpha Preview - Version 0.9
+# Alpha - Version 0.9
 
 <p align="center"><img src="assets/orbit-banner.svg" alt="Orbit." width="1000"></p>
 
