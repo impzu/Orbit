@@ -1,17 +1,36 @@
 @echo off
 setlocal EnableExtensions
-title Orbit installer
-rem Right-click > Run as administrator (needed for the Resolve scripts folder).
-set "HERE=%~dp0"
+title Orbit: install or update
+cd /d "%~dp0"
+rem Double-click this file. It installs Orbit, and if this folder is a Git copy it updates it first.
 
 net session >nul 2>&1
 if errorlevel 1 (
-  echo.
-  echo Orbit needs administrator rights to install into DaVinci Resolve.
-  echo Close this window, right-click install_windows.bat and choose "Run as administrator".
-  echo.
-  pause
-  exit /b 1
+  echo Asking for administrator rights...
+  powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  exit /b
+)
+
+echo.
+echo === Updating ===
+if exist "%~dp0.git" (
+  where git >nul 2>&1
+  if errorlevel 1 (
+    echo [WARNING] Git is not installed, so Orbit cannot update itself.  https://git-scm.com/download/win
+    echo           Installing the files that are already in this folder.
+  ) else (
+    git pull
+    if errorlevel 1 (
+      echo.
+      echo [WARNING] git pull failed, so these are NOT the newest files. Read the message above.
+      echo           Installing the files that are already in this folder.
+    ) else (
+      git log -1 --format="Up to date at %%h: %%s"
+    )
+  )
+) else (
+  echo This is not a Git copy, so there is nothing to pull.
+  echo To update, download the newest ZIP from https://github.com/impzu/orbit/releases and run this file from it.
 )
 
 echo.
@@ -65,22 +84,36 @@ echo.
 echo === Installing Orbit ===
 rem Remove the panel installed by the first build.
 rmdir /S /Q "%APPDATA%\Adobe\CEP\extensions\com.colorroundtrip.panel" 2>nul
-xcopy /E /I /Y "%HERE%premiere\com.orbit.panel" "%APPDATA%\Adobe\CEP\extensions\com.orbit.panel"
+xcopy /E /I /Y "%~dp0premiere\com.orbit.panel" "%APPDATA%\Adobe\CEP\extensions\com.orbit.panel"
 if errorlevel 1 goto :failed
 for %%v in (11 12) do reg add "HKCU\Software\Adobe\CSXS.%%v" /v PlayerDebugMode /t REG_SZ /d 1 /f
 set "DEST=%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Fusion\Scripts\Utility"
 if not exist "%DEST%" mkdir "%DEST%"
 del /Q "%DEST%\Color Roundtrip.py" 2>nul
-copy /Y "%HERE%resolve\Orbit.py" "%DEST%\"
+copy /Y "%~dp0resolve\Orbit.py" "%DEST%\"
 if errorlevel 1 goto :failed
 if not exist "%APPDATA%\orbit" mkdir "%APPDATA%\orbit"
-copy /Y "%HERE%resolve\banner.png" "%APPDATA%\orbit\"
+copy /Y "%~dp0resolve\banner.png" "%APPDATA%\orbit\"
+
+echo.
+echo === Checking the installed copy ===
+fc /b "%~dp0resolve\Orbit.py" "%DEST%\Orbit.py" >nul 2>&1
+if errorlevel 1 (
+  echo [PROBLEM] The Orbit.py that Resolve loads does not match this folder.
+  echo           Resolve loads: %DEST%\Orbit.py
+  goto :failed
+)
+echo [ok] Resolve will load this version of Orbit.
+if exist "%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\Orbit.py" (
+  echo [WARNING] A second copy exists and may be loaded instead. Delete it:
+  echo           %APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\Orbit.py
+)
 
 echo.
 if defined NEED (
   echo Orbit is installed, but something above is missing. Install it, then restart Premiere and Resolve.
 ) else (
-  echo Done. Restart Premiere and Resolve.
+  echo Done. Quit Premiere and Resolve completely, then open them again.
 )
 echo   Premiere: Window ^> Extensions ^> Orbit
 echo   Resolve:  Workspace ^> Scripts ^> Utility ^> Orbit
@@ -90,7 +123,7 @@ exit /b 0
 
 :failed
 echo.
-echo The install did not finish. Close Premiere and Resolve, then run this file as administrator again.
+echo The install did not finish. Close Premiere and Resolve, then run this file again.
 echo If it still fails, copy the lines above into a GitHub issue: https://github.com/impzu/orbit/issues
 echo.
 pause

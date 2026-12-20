@@ -22,18 +22,18 @@ Windows only for now. This is an alpha: work on a copy of your project.
 - [Python 3](https://www.python.org/downloads/windows/), 64-bit (Resolve uses it)
 - [ffmpeg](https://ffmpeg.org/download.html): `winget install ffmpeg`
 
-The installer checks for all of these and prints a download link for anything that is missing.
+`install_or_update.bat` checks for all of these and prints a download link for anything that is missing.
 
 ## Install
 1. Download the latest ZIP from the [Releases page](https://github.com/impzu/orbit/releases) and unzip it.
    (Or `git clone https://github.com/impzu/orbit` if you use Git.)
 2. Close Premiere and Resolve.
-3. Right-click `install_windows.bat` and choose **Run as administrator**.
+3. Double-click `install_or_update.bat` and accept the administrator prompt.
 4. Open the panels:
    - Premiere: **Window > Extensions > Orbit**
    - Resolve: **Workspace > Scripts > Utility > Orbit**
 
-**To update:** download the new ZIP (or `git pull`), run the installer again, then restart both apps.
+**To update:** if you cloned with Git, just double-click `install_or_update.bat` again. It pulls the newest version, installs it, and checks that Resolve will load the new script. If you used the ZIP, download the new ZIP and run `install_or_update.bat` from it. Either way, quit Premiere and Resolve completely and reopen them. Resolve keeps the old script until it is fully closed.
 
 ## How to use it
 Only the **picture** goes to Resolve. Your audio never leaves Premiere.
@@ -200,7 +200,7 @@ says which value it ignored. Leave Frame rate on Auto.
 | `resolve/Orbit.py` | Resolve panel (Python) |
 | `tests/` | Automatic checks (`python3 tests/test_xmlclean.py`, `node tests/test_bake.js` and so on) |
 | `assets/` | Logo files and the scripts that draw them |
-| `install_windows.bat` | Installer (Windows) |
+| `install_or_update.bat` | Installs Orbit, and updates it first if this is a Git copy (Windows) |
 | `PROGRESS.md` | Development notes |
 
 The logo is a ship flying a figure eight around two planets, one for each app. The planets are original artwork.
