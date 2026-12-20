@@ -981,8 +981,8 @@ def main(resolve, fusion, bmd):
                     ui.HGroup({"Weight": 0, "Spacing": 6}, [button("exportTimeline", "Export Timeline", 1),
                                                             button("exportSelected", "Export Selected Clips", 1)]),
                     ui.HGroup({"Weight": 0, "Spacing": 6}, [button("openFolder", "Open Folder", 1), button("stop", "STOP", 1)]),
-                    # The log lives on this page so it fills all the space under the buttons.
-                    ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
+                    # The log lives on this page so it fills all the space under the buttons. It is not read-only so Ctrl+C always works.
+                    ui.TextEdit({"ID": "log", "ReadOnly": False, "Weight": 1,
                                  "PlaceholderText": "Results and warnings show up here."})]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Gap between clips", field("gap")),
@@ -1030,7 +1030,16 @@ def main(resolve, fusion, bmd):
         return bool(worker["thread"] and worker["thread"].is_alive())
 
     def show(msg):
-        ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
+        box = ui_items["log"]
+        try:
+            box.Append(str(msg))   # adds at the end, keeps a selection, and follows the newest line
+        except Exception:
+            box.PlainText = box.PlainText + msg + "\n"
+        for follow in ("MoveCursor", "ScrollToBottom", "EnsureCursorVisible"):   # whichever this Resolve has
+            try:
+                getattr(box, follow)("End") if follow == "MoveCursor" else getattr(box, follow)()
+            except Exception:
+                pass
         last = str(msg).strip().split("\n")[0]  # the other tabs show the latest message in one line
         for ident in ("statusSettings", "statusVideo"):
             ui_items[ident].Text = last
