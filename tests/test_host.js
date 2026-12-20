@@ -45,7 +45,7 @@ const names=list1.clips.map(c=>c.name);
 assert.deepStrictEqual(names.slice(0,4),['A001.mp4','A002.mp4','A003.mp4','A004.mp4']);
 const subsBefore=seqs.length;
 for(const c of list1.clips.filter(c=>c.track===1)){
-  const r=call('orbitNest',{seqId:list1.seqId,bin:'NESTS',job:{track:c.track,start:c.start,label:c.name.split('.')[0],color:'/g/'+c.name,colorAt:0,pieces:[],body:c.end-c.start,handleFrames:24,hasAudio:true,useOriginal:false,disabled:c.disabled}});
+  const r=call('orbitNest',{seqId:list1.seqId,bin:'NESTS',job:{track:c.track,start:c.start,label:c.name.split('.')[0],color:'/g/'+c.name,disabled:c.disabled}});
   console.log(c.name,JSON.stringify(r));
 }
 const copy=seqs.find(s=>s.name==='cut_COLOR_v1');
@@ -69,12 +69,13 @@ assert.deepStrictEqual(copy.v.a[0].arr.map(c=>!!c.disabled),[false,true,false,fa
 // A second import starts from the first copy and bumps the version.
 call('orbitPrepare',{mode:'timeline'}); assert(seqs.some(s=>s.name==='cut_COLOR_v2'),'v2 '+seqs.map(s=>s.name));
 assert(!seqs.some(s=>/_COLOR_v1_COLOR/.test(s.name)),'no stacking');
-// If Premiere ignored the in/out points, Orbit must stop before placing anything.
-const list3=call('orbitPrepare',{mode:'timeline'}); const c3=list3.clips[0]; IGNORE=true;
-const ids=q=>q.v.a.concat(q.a.a).map(t=>t.arr.map(c=>c.nodeId).join(',')).join('|'); const snapshot=ids(seqs.find(s=>s.sequenceID===list3.seqId));
-const bad=JSON.parse(decodeURIComponent(ctx.orbitNest(encodeURIComponent(JSON.stringify({seqId:list3.seqId,bin:'NESTS',job:{track:c3.track,start:c3.start,label:'x',color:'/g/x.mov',colorAt:0,pieces:[],handleFrames:24,hasAudio:true,disabled:''}})))));
-IGNORE=false;
-assert(/ignored the in\/out/.test(bad.error||''),'preflight message: '+JSON.stringify(bad));
-assert(/Step: putting the nest on the timeline/.test(bad.error),'error names the step');
-const v3=seqs.find(s=>s.sequenceID===list3.seqId); assert.strictEqual(ids(v3),snapshot,'nothing on the timeline changed');
+// The graded picture sits on top of the original, which is switched off, and the sound stays on.
+for(const sub of subs){
+  const tops=sub.v.a.flatMap((t,ti)=>t.arr.map(c=>({c,ti}))), orig=tops.filter(x=>!/^\/g\//.test(x.c.projectItem.path)), graded=tops.filter(x=>/^\/g\//.test(x.c.projectItem.path));
+  assert(orig.length===1&&graded.length===1,'one original and one graded in '+sub.name);
+  assert(orig[0].c.disabled===true,'original picture is off in '+sub.name);
+  assert(graded[0].ti>orig[0].ti,'graded is above the original in '+sub.name);
+  assert(graded[0].c.start.seconds===0,'graded starts with the original in '+sub.name);
+  const aud=sub.a.a.flatMap(t=>t.arr); assert(aud.length>=1&&aud.every(c=>!c.disabled),'sound stays on in '+sub.name);
+}
 console.log('HOST OK (mock)');

@@ -17,38 +17,39 @@ usually means exporting a file, fixing what did not survive, rendering shots one
 again. Orbit automates those steps.
 
 ## How it works
-1. **Premiere: Export timeline XML.** Orbit writes an XML file (a text description of your timeline) that is
-   already *flat*: every video clip sits on video track 1, end to end with a gap between them, at its original
-   speed and with no effects, transforms, transitions or adjustment layers. A clip's audio comes along only if it is
-   the same file as the picture and linked to it or in sync. Music and loose audio stay behind. Speed, reverse and
-   disabled state are saved in the clip list (`orbit_clips.json`) instead.
-2. **Resolve: press Import XML** and pick the file. Orbit creates the timeline.
-3. **Resolve: press Relayer.** On a copy of the timeline, Orbit adds "handles": about a second of extra footage
-   before and after each clip, and spaces the clips out so the handles never touch. Every picture is on V1 and
-   every sound on A1 (or one track more only when a clip has two separate audio pieces), in a flat line. Clips
-   that are not part of the Premiere export are removed. Everything is switched on, so you can grade it all.
-4. **Grade** each shot, including disabled ones.
-5. **Resolve: Export graded clips.** Every clip is rendered on its own, with its own audio at 32-bit float.
-6. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
-   (a timeline inside a clip) named `NEST_<clip>`, placed in an `ORBIT/NESTS` bin (graded files go in `ORBIT/GRADED`) with the original's label color and
-   effects. A nest holds only that one clip's picture and audio, nothing else from the timeline. Inside, the
-   original is switched off and the graded file plays on the track above it. If a clip was sped up, slowed down
-   or reversed, Orbit puts that back into the graded file (see below).
+Only the **picture** goes to Resolve. Audio never leaves Premiere.
 
-Where a file has too little footage for a full handle, Premiere can create the missing part by playing
-the start or end of the shot in reverse. This is optional (see **Reverse out of bounds handles** below).
+1. **Premiere: Export timeline XML.** Orbit writes an XML file (a text description of your timeline) that is
+   already *flat*: every video clip sits on video track 1, end to end with a gap between them, with no audio, no
+   effects, transforms, transitions or adjustment layers, and **at 100% speed**. Each clip is exactly the part of
+   the file the clip uses. Speed, reverse and disabled state are saved in the clip list (`orbit_clips.json`).
+2. **Resolve: press Import XML** and pick the file. Orbit creates the timeline.
+3. **Resolve: press Relayer.** On a copy of the timeline, Orbit puts every clip on V1, end to end with a gap
+   between them. Clips that are not part of the Premiere export are removed. Everything is switched on, so you
+   can grade it all.
+4. **Grade** each shot, including disabled ones.
+5. **Resolve: Export graded clips.** Every clip is rendered on its own: exactly that clip's frames, picture only,
+   at the timeline's frame rate. Orbit checks every finished file for the right frame count and rate.
+6. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
+   (a timeline inside a clip) named `NEST_<clip>`, placed in an `ORBIT/NESTS` bin (graded files go in `ORBIT/GRADED`)
+   with the original's label color and effects. A nest holds only that one clip's picture and audio, nothing else
+   from the timeline. Inside, the original picture is switched off, the original audio stays on, and the graded
+   file plays on the track above, starting where the original starts. If a clip was sped up, slowed down or
+   reversed, Orbit puts that back into the graded file with ffmpeg (see below).
+
+There are no handles, buffers or reversed frames.
 
 ## What you need
 - Windows 10 or 11
 - Adobe Premiere Pro 26
 - DaVinci Resolve **Studio** 21.2 or newer (the free version will not run the panel)
 - [Python 3](https://www.python.org/downloads/) (64-bit), used by Resolve
-- [ffmpeg](https://ffmpeg.org/), used to make reversed handles: `winget install ffmpeg`
+- [ffmpeg](https://ffmpeg.org/), used to put speed changes back into graded clips: `winget install ffmpeg`
 - [Git](https://git-scm.com/download/win), if you want to update with one command
 
 ## Install
 ```
-git clone https://github.com/impzu/ColorsRoundtrip
+git clone https://github.com/impzu/orbit
 ```
 No Git? Use **Code > Download ZIP** on GitHub and unzip it.
 
@@ -63,14 +64,11 @@ The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which t
 ## Settings
 | Setting | Where | What it does |
 |---|---|---|
-| Buffer | both | Handle length in seconds (default 1). **Must match in both apps.** |
 | XML folder | Premiere, per project | Where the XML and clip list go |
 | Video folder | Premiere, per project | Where graded clips go. Resolve renders to the same place |
-| Reverse out of bounds handles | Premiere (Main tab) | Fill missing handle footage with reversed frames (on by default) |
 | ffmpeg | Premiere | Full path, if it is not found automatically |
 | File name | Resolve | Default `COLOR_{name}_v{version}`; also `{timeline}` and `{date}` |
 | Export preset | Resolve | See below |
-| Use original audio in nests | Premiere (Main tab) | Play the clip's own audio inside the nest instead of the audio Resolve rendered (off by default) |
 | Gap between clips | Resolve | Space between clips after Relayer, in seconds (default 1) |
 | Theme color | both | Accent color of the panel. Violet is the default |
 | Clear log | both (Settings) | Empties `orbit_log.txt`, the one log file both panels share |
@@ -84,7 +82,7 @@ H:\FilmName\Adobe\
     orbit_project.json       this project's folder settings
     xml\                     one folder per export
       timeline_2026-12-20_013000\   the XML and its clip list (orbit_clips.json)
-    graded\                  graded clips and reversed handles
+    graded\                  graded clips
 ```
 
 `orbit_project.json` is made the first time you export or save settings. The XML and Video folder boxes in
@@ -96,7 +94,7 @@ Every Export timeline XML makes a new folder named after the timeline and the ti
 overwritten. Import in Premiere uses the newest one (the one `last_export.json` points to).
 
 If the project has never been saved, Orbit uses `%APPDATA%\orbit\projects\<project name>\` until it is.
-Other settings (buffer, theme and so on) stay in `%APPDATA%\orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
+Other settings (theme and so on) stay in `%APPDATA%\orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
 
 `%APPDATA%\orbit\last_export.json` remembers where the last export went: `xml` (written when Premiere exports)
 and `graded` (written when Resolve exports). Resolve's **Import XML** dialog opens in the `xml` folder, and
@@ -108,8 +106,8 @@ it, so point Premiere's video folder at that `GRADED` folder.
 
 ## Export presets
 - **Original** tries to match each source file's format. It stops if that would lose quality
-  (for example 10-bit H.264). It is still a re-encode. MP4 sources are saved as `.mov` so audio can be 32-bit float.
-- **QuickTime/H.264** makes smaller files.
+  (for example 10-bit H.264). It is still a re-encode. MP4 sources are saved as `.mov`.
+- **QuickTime/H.264** makes smaller files. Orbit sets the render rate to the timeline's rate for every preset; Resolve otherwise keeps the rate of the last render, and a file at the wrong rate looks choppy in Premiere.
 - **ProRes 422 HQ** makes large files and is the safest choice for keeping the grade as you see it.
 
 Raw footage (such as `.braw`) and nested clips always export as ProRes 422 HQ under *Original*.
@@ -122,42 +120,39 @@ Go through all the steps **without grading**. Put the original over the result w
 mode: the picture should be black.
 
 ## Good to know
-- **Reverse out of bounds handles** (Main tab, step 3) fills missing handle footage with reversed frames. Turn it
-  off and those handles stay empty, so the nest still covers exactly the original clip.
 - **Import whole timeline** works on a copy named `<timeline>_COLOR_v1`, then `_v2` and so on each time you run it.
   Running it from a `_COLOR` copy still counts from the original name, so names never stack.
-- **Inside each nest,** the original picture is switched off. One sound plays: the graded file's audio, or the
-  original's if you tick **Use original audio in nests** or the graded file has none.
+- **Inside each nest,** the original picture is switched off and its audio stays on.
 - **Only that clip goes in each nest.** Premiere's nesting also grabs other clips that overlap the range, so Orbit
   removes everything that is not this clip's picture and its audio right after making the nest.
-- **Audio that is linked and in sync** is used as it is. If it is out of sync (linked, but starting at another
-  point in the file), or missing, Orbit remakes it inside the nest from the source file, lined up with the picture's
-  timecode. A speed-changed clip's audio cannot be remade this way; the log says so.
+- **Audio that is linked and in sync** is used as it is. If it is out of sync, or missing, Orbit remakes it inside
+  the nest from the source file, lined up with the picture's timecode. A speed-changed clip's audio cannot be
+  remade this way; the log says so.
 - **Disabled clips** are sent too. Grade them; their nests come back disabled.
 - **Speed changes:** Resolve works on every clip at 100%. On import, Orbit re-encodes each speed-changed (or
-  reversed) graded clip with ffmpeg at the clip's speed, with the same pitch change Premiere makes, lined up so the
-  first frame of the clip matches exactly, then nests that. The re-encoded copy is ProRes (`..._x160.mov` next to
-  the graded file) and is reused if nothing changed. The clip inside the nest keeps Premiere's own speed. A clip
-  whose speed changes during the clip (a ramp) gets its average speed, and the log warns. Reversed clips are
-  limited to 900 frames; longer ones need the speed set by hand.
+  reversed) graded clip with ffmpeg so it is exactly as long as the clip on the timeline, then puts that on top of
+  the original in the nest. The re-encoded copy is ProRes (`..._x160_96f.mov` next to the graded file) and is reused
+  if nothing changed. A clip whose speed changes during the clip (a ramp) gets its average speed, and the log
+  warns. Reversed clips are limited to 900 frames; longer ones need the speed set by hand.
 - **Transitions** are not re-added to the nests. Add them again afterwards.
 - **Effects** are re-applied using undocumented Premiere scripting. Check masks, curves and third-party effects.
 - **Nests, multicam and merged clips** are included but are the least tested.
 - **J and L cuts:** audio that does not start with its picture stays on the timeline unchanged.
 - **Black video and loose audio** are not sent. Premiere keeps them where they are.
-- **Stereo audio:** Premiere's XML makes Resolve show each stereo clip twice, on two mono tracks. **Import XML**
-  rejoins them into one stereo clip and says how many.
-- **Video and Audio tabs (Resolve)** fine-tune the export. The presets stay, and every option starts on **Auto**,
-  which does what Orbit always did. You can set resolution, frame rate, quality or bitrate, encoding profile,
-  multi-pass, network optimization, alpha, color and gamma tags, and the audio codec, bit depth and sample rate.
-  If Resolve refuses an option, that clip still renders and the log says which value it ignored.
-- **23.976 and other non-whole frame rates:** a 1 second buffer is 24 frames at 23.976. Orbit snaps every
+- **Video tab (Resolve)** fine-tunes the export. The presets stay, and every option starts on **Auto**, which does
+  what Orbit always did. You can set resolution, frame rate, quality or bitrate, encoding profile, multi-pass,
+  network optimization, alpha, and color and gamma tags. If Resolve refuses an option, that clip still renders and
+  the log says which value it ignored.
+- **23.976 and other non-whole frame rates:** a 1 second gap is 24 frames at 23.976. Orbit snaps every
   nest position to whole frames, so clips do not land a frame off.
 - **Still images** are graded and exported too, as ProRes 4444 so transparent areas stay transparent.
 - **If one clip fails to export,** the others still render. The log ends with a `NOT EXPORTED` list, and Orbit
   stops only after three failures in a row.
-- **If Resolve refuses a render setting** (an odd frame size, or 32-bit audio), Orbit falls back and logs a
-  `CHECK SIZE` or `CHECK AUDIO` line. Look at those clips.
+- **If Resolve refuses a render setting** (an odd frame size), Orbit falls back and logs a `CHECK SIZE` line.
+  If it refuses the frame rate, that clip is not rendered. Look at the clips the log names.
+- **Choppy or wrong-length clips:** a graded file whose frame rate is not the timeline's (for example 29.97 on a
+  23.976 timeline) plays unevenly. Orbit now pins the render rate and checks every file; the log says
+  `CHECK RENDER` for any that are off. Render those again.
 - **Left out:** titles, graphics, color mattes and adjustment layers. The log lists each one.
 - **New grade versions:** import again from your original timeline; clips already nested are skipped.
 - Keep the small `.orbit.json` file beside each graded clip. Premiere reads it.

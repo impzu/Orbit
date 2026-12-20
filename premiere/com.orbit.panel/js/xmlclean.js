@@ -1,6 +1,6 @@
 /* Cleans a Premiere FCP7 XML for Resolve.
    Only the chosen video clips stay. They are laid end to end on video track 1 at their original speed, with no
-   effects and nothing disabled. Each clip's own audio goes with it; audio that belongs to no chosen clip is dropped.
+   effects and nothing disabled. Audio is not sent at all.
    Speed, reverse and enabled state are not sent. They live in orbit_clips.json and Premiere puts them back. */
 (function (root) {
   function kids(el, name) { return Array.prototype.filter.call(el.childNodes, function (c) { return c.nodeName === name; }); }
@@ -115,6 +115,7 @@
     var top = doc.getElementsByTagName('sequence')[0];
     var files = definitions(doc, 'file'), sequences = definitions(doc, 'sequence');
     restore(doc, 'sequence', sequences);
+    var audioDropped = 0;
     var removedIds = {}, chosen = [];   // chosen: [{clip, k, track, start, end, range}] in the top sequence
 
     Array.prototype.slice.call(doc.getElementsByTagName('sequence')).forEach(function (seq) {
@@ -124,6 +125,11 @@
         var section = kid(media, kind);
         if (!section) return;
         kids(section, 'track').forEach(function (track, ti) {
+          if (kind === 'audio') {   // only the picture goes to Resolve
+            kids(track, 'clipitem').forEach(function (c) { removedIds[c.getAttribute('id')] = true; audioDropped++; });
+            drop(track);
+            return;
+          }
           squareEdges(track);
           kids(track, 'generatoritem').forEach(drop);
           kids(track, 'clipitem').forEach(function (c) {
@@ -133,8 +139,6 @@
                 if (k.track === ti + 1 && Math.abs(k.startFrame - num(c, 'start')) <= 1) match = k;
               });
               wanted = !!match;
-            } else if (seq === top) {
-              wanted = true;    // audio is sorted out below, once the chosen video is known
             } else if (kind === 'video') wanted = hasMedia(c, files);  // inside a nest
             if (!wanted) { removedIds[c.getAttribute('id')] = true; drop(c); return; }
             if (seq === top && kind === 'video') {
@@ -160,27 +164,8 @@
       byId[m.clip.getAttribute('id')] = m;
     });
 
-    // Audio: a clip's own audio is the same file, linked to it or starting where it starts.
-    var audioDropped = 0, partners = {};
     var section = function (kind) { var media = kid(top, 'media'); return media && kid(media, kind); };
     var audioSection = section('audio');
-    kids(audioSection || top, 'track').forEach(function (track) {
-      kids(track, 'clipitem').forEach(function (a) {
-        var owner = null;
-        var fid = fileId(a), start = num(a, 'start');
-        kids(a, 'link').forEach(function (l) {
-          var r = kid(l, 'linkclipref'), m = r && byId[r.textContent];
-          if (!owner && m && fid && fileId(m.clip) === fid) owner = m;
-        });
-        if (!owner) {
-          chosen.forEach(function (m) {
-            if (!owner && fid && fileId(m.clip) === fid && Math.abs(num(m.clip, 'start') - start) <= 1) owner = m;
-          });
-        }
-        if (!owner) { removedIds[a.getAttribute('id')] = true; drop(a); audioDropped++; return; }
-        partners[a.getAttribute('id')] = { m: owner };
-      });
-    });
     keep.stats = { audioDropped: audioDropped };
 
     // Video: one track, in the new order. Every other video track goes.
@@ -214,25 +199,6 @@
     videoTracks.slice(1).forEach(drop);
     chosen.forEach(function (m) { insertClip(first, m.clip); });
 
-    // Audio keeps its own tracks (Premiere writes each stereo track as two mono ones) but is lined up with its picture:
-    // same source frames, same place. Audio that was slipped, trimmed differently or at another speed ends up in sync.
-    kids(audioSection || top, 'track').forEach(function (track) {
-      kids(track, 'clipitem').forEach(function (a) {
-        var m = partners[a.getAttribute('id')].m;
-        set(a, 'in', m.in);
-        set(a, 'out', m.in + m.length);
-        kids(a, 'pproTicksIn').concat(kids(a, 'pproTicksOut')).forEach(drop);
-        set(a, 'start', m.flatStart);
-        set(a, 'end', m.flatEnd);
-        kids(a, 'filter').forEach(drop);
-        setEnabled(doc, a, true);
-        m.k.audioClips++;
-      });
-    });
-    kids(audioSection || top, 'track').forEach(function (track) {
-      if (!kids(track, 'clipitem').length) drop(track);
-    });
-
     // Links point at clips by id; make their track and clip numbers match the new layout.
     var where = {};
     ['video', 'audio'].forEach(function (kind) {
@@ -254,6 +220,18 @@
     });
     set(top, 'duration', cursor - gap);
     restore(doc, 'file', files);
+    // The files carry no sound into Resolve either.
+    Array.prototype.forEach.call(doc.getElementsByTagName('file'), function (f) {
+      var media = kid(f, 'media'), audio = media && kid(media, 'audio');
+      if (audio) media.removeChild(audio);
+    });
+    // A file is described in full once, where it first appears; every later mention is an empty reference.
+    var seen = {};
+    Array.prototype.forEach.call(doc.getElementsByTagName('file'), function (f) {
+      var id = f.getAttribute('id');
+      if (!id || !f.firstChild) return;
+      if (seen[id]) { while (f.firstChild) f.removeChild(f.firstChild); } else seen[id] = true;
+    });
     return new Serializer().serializeToString(doc);
   }
   root.cleanXml = cleanXml;

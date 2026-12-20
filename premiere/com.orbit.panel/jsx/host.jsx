@@ -321,7 +321,6 @@ function orbitNest(a) {
     app.project.openSequence(seq.sequenceID);
     orbitUseFrames(seq);
     var fps = orbitFps(seq), tol = 0.5 / fps, vt = job.track - 1, video = null, i;
-    var B = Math.round(job.handleFrames) * orbitFrame;
     orbitEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - job.start) < tol) video = c; });
     if (!video) throw new Error('Cannot find ' + job.label + ' on video track ' + job.track + ' at ' + job.start + 's.');
     var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, origOut = video.outPoint.seconds;
@@ -363,27 +362,11 @@ function orbitNest(a) {
     if (kept.removed) warnings.push(kept.removed + ' other clip pieces Premiere pulled into the nest were removed');
     var innerTrack = kept.video.t;
 
-    step = 'moving the original inside the nest'; orbitTrace(job.label + ': ' + step);
-    function place(c) { c.move(orbitAt(B - c.start.seconds)); }
+    step = 'lining the original up inside the nest'; orbitTrace(job.label + ': ' + step);
+    function place(c) { if (Math.abs(c.start.seconds) > 1e-6) c.move(orbitAt(-c.start.seconds)); }
     place(kept.video.c);
-    kept.video.c.disabled = true;
-    for (i = 0; i < kept.audio.length; i++) place(kept.audio[i].clip);
-    function extendInner(c) {
-      try {
-        // Work out every new value first. Changing a clip's in point moves its start, so reading them afterwards
-        // would stretch the clip twice.
-        var want = B * speed, inP = c.inPoint.seconds, outP = c.outPoint.seconds;
-        var headSrc = reversed ? want : Math.min(want, inP), tlHead = headSrc / speed;
-        var newStart = c.start.seconds - tlHead, newEnd = c.end.seconds + B;
-        var newIn = reversed ? Math.max(0, inP - want) : inP - headSrc, newOut = outP + want;
-        c.inPoint = orbitSecs(newIn);
-        c.start = orbitAt(newStart);
-        c.outPoint = orbitSecs(newOut);
-        c.end = orbitAt(newEnd);
-      } catch (e) { warnings.push('the original inside the nest was not extended'); }
-    }
-    extendInner(kept.video.c);
-    for (i = 0; i < kept.audio.length; i++) extendInner(kept.audio[i].clip);
+    kept.video.c.disabled = true;     // the graded picture replaces it; its sound stays on
+    for (i = 0; i < kept.audio.length; i++) { place(kept.audio[i].clip); kept.audio[i].clip.disabled = false; }
 
     step = 'adding tracks in the nest'; orbitTrace(job.label + ': ' + step);
     var top = innerTrack + 1;
@@ -396,10 +379,9 @@ function orbitNest(a) {
       if (orbitCompound(video.projectItem)) warnings.push('audio is missing or out of sync and this is a nest, so it could not be rebuilt');
       else if (Math.abs(speed - 1) > 0.001 || reversed) warnings.push('audio is missing or out of sync and the clip is speed changed, so it could not be rebuilt');
       else {
-        var pi = video.projectItem, extra2 = Math.min(B, origIn);
-        try { pi.setInPoint(orbitSecs(origIn - extra2).seconds, 4); pi.setOutPoint(orbitSecs(origOut + B).seconds, 4); }
-        catch (e) { extra2 = 0; pi.setInPoint(origIn, 4); pi.setOutPoint(origOut, 4); }
-        nest.overwriteClip(pi, orbitAt(B - extra2), top, 0);
+        var pi = video.projectItem;
+        pi.setInPoint(origIn, 4); pi.setOutPoint(origOut, 4);
+        nest.overwriteClip(pi, orbitAt(0), top, 0);
         try { pi.clearInPoint(4); pi.clearOutPoint(4); } catch (e2) {}
         // Only the sound is wanted; take the picture off again.
         var temp = [];
@@ -408,35 +390,19 @@ function orbitNest(a) {
         orbitEach(nest.audioTracks, function (c, t) { if (t === 0) { ownAudio = true; kept.audio.push({ clip: c, track: t }); } });
       }
     }
-    // One audio source plays inside the nest: the graded file's own sound, or the original's.
-    var useOriginal = !!job.useOriginal || !job.hasAudio;
-    for (i = 0; i < kept.audio.length; i++) kept.audio[i].clip.disabled = !useOriginal;
-
-    step = 'adding the graded file'; orbitTrace(job.label + ': ' + step);
-    var files = [{ path: job.color, at: job.colorAt }].concat(job.pieces);
-    for (i = 0; i < files.length; i++) {
-      nest.overwriteClip(orbitImport(files[i].path, gradedBin), orbitAt(files[i].at), top, top);
-    }
-    if (useOriginal && ownAudio) orbitEach(nest.audioTracks, function (c, t) { if (t === top) c.disabled = true; });
+    step = 'adding the graded picture'; orbitTrace(job.label + ': ' + step);
+    var length = end - start;
+    nest.overwriteClip(orbitImport(job.color, gradedBin), orbitAt(0), top, top);
+    // The graded picture must be exactly as long as the clip. Longer would stretch the nest over the next clip.
+    var gradedEnd = 0;
+    orbitEach(nest.videoTracks, function (c, t) {
+      if (t !== top) return;
+      if (c.end.seconds > length + tol) { try { c.end = orbitAt(length); } catch (e) { warnings.push('the graded picture is longer than the clip and could not be trimmed'); } }
+      gradedEnd = Math.max(gradedEnd, c.end.seconds);
+    });
+    if (gradedEnd < length - tol * 1.5) warnings.push('the graded picture ends ' + Math.round((length - gradedEnd) / orbitFrame) + ' frames before the clip does');
 
     step = 'putting the nest on the timeline'; orbitTrace(job.label + ': ' + step);
-    var length = end - start;
-    // Show only the body of the nest. Check Premiere really took those points BEFORE placing, because a nest that
-    // comes out too long overwrites the clips after it.
-    var wantIn = orbitSnap(B), wantOut = orbitSnap(B + length), rb = null, tries = [
-      function () { nestItem.setInPoint(wantIn, 4); nestItem.setOutPoint(wantOut, 4); },
-      function () { nestItem.setInPoint(orbitAt(B), 4); nestItem.setOutPoint(orbitAt(B + length), 4); },
-      function () { nestItem.setInPoint(String(Math.round(B / orbitFrame) * orbitFrameTicks), 4); nestItem.setOutPoint(String(Math.round((B + length) / orbitFrame) * orbitFrameTicks), 4); }
-    ];
-    for (i = 0; i < tries.length; i++) {
-      try { tries[i](); } catch (e) { continue; }
-      rb = orbitReadBack(nestItem);
-      if (!rb || (Math.abs(rb.i - wantIn) < tol && Math.abs(rb.o - wantOut) < tol)) break;
-    }
-    try { nest.setInPoint(wantIn); nest.setOutPoint(wantOut); } catch (e) { warnings.push('could not set the nest sequence in/out points'); }
-    if (rb && (Math.abs(rb.i - wantIn) >= tol || Math.abs(rb.o - wantOut) >= tol)) {
-      throw new Error('Premiere ignored the in/out points of the nest. Wanted ' + wantIn.toFixed(3) + 's to ' + wantOut.toFixed(3) + 's, it has ' + rb.i.toFixed(3) + 's to ' + rb.o.toFixed(3) + 's. Nothing was placed on the timeline.');
-    }
     var videoFx = orbitSnapshot(video, warnings);
     var audioFx = audio.length ? orbitSnapshot(audio[0].clip, warnings) : null;
     var aTrack = audio.length ? audio[0].track : -1;
@@ -445,8 +411,6 @@ function orbitNest(a) {
     if (aTrack < 0) aTrack = orbitFreeAudioTrack(seq, start, end);
     app.project.openSequence(seq.sequenceID);
     seq.overwriteClip(nestItem, orbitAt(start), vt, aTrack);
-    nestItem.clearInPoint(4);
-    nestItem.clearOutPoint(4);
 
     step = 'checking the result'; orbitTrace(job.label + ': ' + step);
     var placedV = null, placedA = null;
@@ -462,7 +426,7 @@ function orbitNest(a) {
       warnings.push('the nest was placed ' + (got > end ? 'longer' : 'shorter') + ' than the clip and was trimmed to fit. Check the clip after it');
     }
     step = 'copying effects'; orbitTrace(job.label + ': ' + step);
-    var mapTime = function (k) { return B + (k - origIn) / speed; };
+    var mapTime = function (k) { return (k - origIn) / speed; };
     orbitApply(videoFx, placedV, seq, 'video', vt, mapTime, warnings);
     if (placedA && audioFx) orbitApply(audioFx, placedA, seq, 'audio', aTrack, mapTime, warnings);
     var off = job.disabled || '';

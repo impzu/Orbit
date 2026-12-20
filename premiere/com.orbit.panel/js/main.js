@@ -1,6 +1,6 @@
 (function () {
   var fs = require('fs'), path = require('path');
-  var cfg = window.OrbitPaths.loadConfig({ version: 2, buffer: '1.0', ffmpeg: 'ffmpeg', theme: '#7b8cff', reverse: true, useOriginal: false });
+  var cfg = window.OrbitPaths.loadConfig({ version: 3, ffmpeg: 'ffmpeg', theme: '#7b8cff' });
   var PATHS = window.OrbitPaths;
   // The folders of whichever project is open right now.
   async function projectFolders() {
@@ -8,14 +8,12 @@
     return PATHS.folders(PATHS.read(base), res.name, res.file);
   }
   var $ = function (id) { return document.getElementById(id); };
-  var STEP = '', VERSION = '0.4';
+  var STEP = '', VERSION = '0.5';
   function clock(d) { d = d || new Date(); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return String(n).padStart(2, '0'); }).join(':'); }
   // Say what Orbit is about to do, and remember it in case it stops there.
   function stage(text) { STEP = text; log('... ' + text); }
-  var FIELDS = ['buffer', 'ffmpeg', 'theme'];
+  var FIELDS = ['ffmpeg', 'theme'];
   FIELDS.forEach(function (k) { $(k).value = cfg[k]; });
-  $('reverse').checked = cfg.reverse !== false;
-  $('useOriginal').checked = !!cfg.useOriginal;
   // Everything is also appended to %APPDATA%\orbit\orbit_log.txt, shared with the Resolve panel. The file is never cleared.
   // If Premiere stops responding, the panel's own log is gone, but this file is not.
   function fileLog(s) {
@@ -83,10 +81,6 @@
       $(k).title = $(k).value || text;
     });
   }
-  function strip() {
-    var b = parseFloat($('buffer').value);
-    $('stripNote').textContent = b >= 0 ? 'Each nest keeps ' + b + 's before and after the clip. Missing footage is filled with reversed frames if "Reverse out of bounds handles" is on.' : 'Enter a number of seconds.';
-  }
   // The folder boxes belong to the open project and live in its orbit_project.json.
   async function loadProject() {
     try {
@@ -98,9 +92,6 @@
   }
   async function save() {
     FIELDS.forEach(function (k) { cfg[k] = $(k).value.trim(); });
-    cfg.reverse = $('reverse').checked;
-    cfg.useOriginal = $('useOriginal').checked;
-    if (isNaN(parseFloat(cfg.buffer))) throw new Error('Buffer must be a number.');
     PATHS.saveConfig(cfg);
     var proj;
     try { proj = await host('orbitProject'); } catch (e) { return; }
@@ -132,7 +123,7 @@
     stage('reading the timeline from Premiere (this can take a moment on long timelines)');
     var res = await host('orbitExport', { xml: raw });
     log('Premiere gave ' + res.clips.length + ' video clips from timeline "' + res.timeline + '" at ' + res.fps.toFixed(3) + ' fps.');
-    stage('cleaning the XML: flattening to one track and stripping effects');
+    stage('cleaning the XML: video only, flattened to one track, no effects');
     var seen = {}, total = {};
     res.clips.forEach(function (c) { var s = stem(c); total[s] = (total[s] || 0) + 1; });
     var stamp = Date.now().toString(36);
@@ -152,7 +143,6 @@
       c.flatEnd = keep[i].flatEnd;
       c.length = keep[i].length;
       c.retimed = !!keep[i].retimed;
-      c.audioClips = keep[i].audioClips;
     });
     // Every export gets its own folder, so an older export is never overwritten.
     var d = new Date(), pad = function (n) { return String(n).padStart(2, '0'); };
@@ -170,7 +160,7 @@
     if (kept !== expected) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + expected + '. Nothing was exported.');
     stage('writing the XML and the clip list');
     fs.writeFileSync(out, xml);
-    fs.writeFileSync(path.join(exportDir, 'orbit_clips.json'), JSON.stringify({ version: 3, timeline: res.timeline, fps: res.fps, clips: res.clips, gradedFolder: dirs.graded }, null, 2));
+    fs.writeFileSync(path.join(exportDir, 'orbit_clips.json'), JSON.stringify({ version: 4, timeline: res.timeline, fps: res.fps, clips: res.clips, gradedFolder: dirs.graded }, null, 2));
     try { fs.unlinkSync(raw); } catch (e) { /* the raw export is only a working file */ }
     PATHS.writeLast({ project: (await host('orbitProject')).name, xml: exportDir, graded: dirs.graded });
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
@@ -184,9 +174,7 @@
       log('Speed ' + Math.round(c.speed * 100) + '%' + (c.reversed ? ' reversed' : '') + ': ' + c.label + '. Resolve gets it at 100%; Orbit puts the speed back when you import.' +
         (varied ? ' The speed changes during this clip, so check it by eye after import.' : ''), varied ? 'warn' : '');
     });
-    var silent = res.clips.filter(function (c) { return !c.audioClips; }).length;
-    if (silent) log(silent + ' clips have no audio that is linked and in sync. Resolve gets them without sound, and Premiere remakes the audio inside each nest.');
-    if (keep.stats && keep.stats.audioDropped) log(keep.stats.audioDropped + ' audio clips that belong to no video clip (music, effects, loose audio) were left out of the XML.');
+    log('Only the picture goes to Resolve. Audio stays in Premiere, untouched.');
     log('Exported ' + res.clips.length + ' clips, laid end to end on one track.\nImport this into Resolve: ' + out, 'ok');
   }
 
@@ -219,7 +207,7 @@
     stage(mode === 'selected' ? 'reading the selected clips' : 'copying the timeline and reading its clips');
     var list = await host('orbitPrepare', { mode: mode });
     log('Found ' + list.clips.length + ' clips to bring back. Preparing their graded files...');
-    var jobs = [], used = {}, half = 0.5 / manifest.fps, buffer = parseFloat(cfg.buffer);
+    var jobs = [], used = {}, half = 0.5 / manifest.fps;
     window.Handles.setNote(function (t) { log(t); });
     for (var ci = 0; ci < list.clips.length; ci++) {
       var c = list.clips[ci];
@@ -243,13 +231,13 @@
       log('Preparing ' + data.file + (Math.abs(speed - 1) > 0.001 || reversed ? ' at ' + Math.round(speed * 1000) / 10 + '%' + (reversed ? ' reversed' : '') : ''));
       var built;
       STEP = 'preparing ' + m.label;
-      try { built = await window.Handles.buildPieces(cfg, graded, data, buffer, cfg.reverse !== false, speed, reversed, length); }
+      try { built = await window.Handles.prepare(cfg, graded, data, speed, reversed, length); }
       catch (e) {
-        log('FAILED preparing ' + m.label + ': ' + e.message + '\nGraded file: ' + path.join(graded, data.file) + '\nSpeed ' + Math.round(speed * 100) + '%' + (reversed ? ' reversed' : '') + ', length ' + length + ' frames, buffer ' + buffer + 's, ffmpeg "' + cfg.ffmpeg + '".', 'bad');
+        log('FAILED preparing ' + m.label + ': ' + e.message + '\nGraded file: ' + path.join(graded, data.file) + '\nSpeed ' + Math.round(speed * 100) + '%' + (reversed ? ' reversed' : '') + ', length ' + length + ' frames, ffmpeg "' + cfg.ffmpeg + '".', 'bad');
         continue;
       }
-      jobs.push({ track: c.track, start: c.start, label: m.label, color: built.color, colorAt: built.colorAt, pieces: built.pieces,
-        handleFrames: built.handleFrames, body: built.body, hasAudio: built.hasAudio, useOriginal: !!cfg.useOriginal, disabled: data.disabled || '' });
+      if (built.warn) log(m.label + ': ' + built.warn, 'warn');
+      jobs.push({ track: c.track, start: c.start, label: m.label, color: built.color, disabled: data.disabled || '' });
     }
     var done = 0, failed = 0;
     for (var i = 0; i < jobs.length; i++) {
@@ -293,7 +281,7 @@
     var failedRun = false;
     Promise.resolve().then(save).then(task).catch(function (e) {
         failedRun = true;
-        log('STOPPED while ' + STEP + ': ' + e.message + '\nOrbit ' + VERSION + ', Premiere ' + (window.__adobe_cep__ ? 'CEP' : '?') + ', buffer ' + cfg.buffer + 's, ffmpeg "' + cfg.ffmpeg + '"' +
+        log('STOPPED while ' + STEP + ': ' + e.message + '\nOrbit ' + VERSION + ', Premiere ' + (window.__adobe_cep__ ? 'CEP' : '?') + ', ffmpeg "' + cfg.ffmpeg + '"' +
           (e.stack ? '\n' + String(e.stack).split('\n').slice(0, 4).join('\n') : ''), 'bad');
       })
       .then(function () { log((failedRun ? 'Stopped: ' : 'Finished: ') + name + ' at ' + clock() + ' (took ' + took() + ')', failedRun ? 'bad' : 'ok'); buttons.forEach(function (b) { b.disabled = false; }); });
@@ -335,7 +323,6 @@
       showDefaults();
     };
   });
-  $('buffer').oninput = strip;
   SWATCHES.forEach(function (hex) {
     var b = document.createElement('button');
     b.className = 'swatch';
@@ -357,7 +344,6 @@
   theme(cfg.theme);
   $('xml').onchange = $('graded').onchange = showDefaults;
   loadProject();
-  strip();
   document.querySelectorAll('.tab').forEach(function (t) {
     t.onclick = function () {
       document.querySelectorAll('.tab,section').forEach(function (e) { e.classList.remove('on'); });

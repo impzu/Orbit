@@ -95,27 +95,28 @@ class R:
 d=tempfile.mkdtemp(); fps=24000/1001
 # clip 2 starts 10 frames into its file and has 5 frames left at the end
 v=[Item("/m/A001.mp4",86400,48,100,200), Item("/m/A002.mp4",86448,48,10,5), Item("/m/A001.mp4",86496,24,300,100)]
-a=[Item(x.mpi.p["File Path"],x.start,x.dur,x.l,x.r) for x in v]
+a=[]
 json.dump({"timeline":"cut","fps":fps,"clips":[{"id":"c%d"%i,"label":l,"path":x.mpi.p["File Path"],"start":(x.start-86400)/fps,"flatStart":x.start-86400,"track":1,"speed":1,"disabled":"A&V" if i==1 else ""} for i,(x,l) in enumerate(zip(v,["A001_01","A002","A001_02"]))]}, open(d+"/orbit_clips.json","w"))
 tl=TL(v,a); p=Proj(tl); cfg=dict(m.DEFAULTS, imports={"cut": d+"/orbit_clips.json"}); out=[]
 m.relayer(R(p),cfg,out.append); print("\n".join(out))
-for x in v+a: tl.GetItemListInTrack("video" if x in v else "audio", x.track)
-assert [(x.dur) for x in v]==[96,48+10+5,72], [x.dur for x in v]
-assert [x.dur for x in a]==[x.dur for x in v] and [x.start for x in a]==[x.start for x in v]
-assert [x.track for x in v+a]==[1]*6 and tl.n=={"video":1,"audio":1}
-# end to end on one track, one second (24 frames) apart, handles inside the footprint
-assert [x.start for x in v]==[86400,86520,86607] and [x.start for x in a]==[86400,86520,86607], [x.start for x in v]
+for x in v: tl.GetItemListInTrack("video", x.track)
+assert [(x.dur) for x in v]==[48,48,24], [x.dur for x in v]          # no handles: every clip keeps its own length
+assert [(x.l,x.r) for x in v]==[(100,200),(10,5),(300,100)], "the media offsets are untouched"
+assert [x.track for x in v]==[1]*3 and tl.n["video"]==1
+# end to end on one track, one second (24 frames) apart
+assert [x.start for x in v]==[86400,86472,86544], [x.start for x in v]
 assert all(v[i+1].start-v[i].GetEnd()==24 for i in range(2))
-assert v[1].on and a[1].on, "everything is switched on in Resolve"
+assert v[1].on, "everything is switched on in Resolve"
+assert all(json.loads(mk["customData"][len(m.MARK):]).keys()=={"id","manifest"} for x in v for mk in x.marks.values())
 m.export_clips(R(p),cfg,out.append); m.export_clips(R(p),cfg,out.append)
 names=sorted(f for f in os.listdir(d+"/GRADED")); print(names)
 assert "COLOR_A001_02_v02.orbit.json" in names
-s,off=[x for x in p.renders if x[0]["CustomName"]=="COLOR_A002_v01"][0]; assert s["MarkIn"]==v[1].start and s["MarkOut"]==v[1].GetEnd()-1 and s["AudioBitDepth"]==32
+s,off=[x for x in p.renders if x[0]["CustomName"]=="COLOR_A002_v01"][0]; assert s["MarkIn"]==v[1].start and s["MarkOut"]==v[1].GetEnd()-1 and s["ExportAudio"] is False and "AudioBitDepth" not in s
 assert not any(v is False for v in tl.en.values()), "tracks restored"
 assert ("video",v[1].track) not in off and len([k for k in off if k[0]=="video"])==tl.n["video"]-1
 try: m.pick_format(p,"Original",MPI("/m/x.mp4",**{"Video Codec":"H.264","Bit Depth":"10"})); raise SystemExit("no stop")
 except RuntimeError as e: print("expected:",e)
-assert v[1].on and a[1].on and v[0].on, "everything stays switched on in Resolve"
+assert v[1].on and v[0].on, "everything stays switched on in Resolve"
 assert json.load(open(d+"/GRADED/COLOR_A002_v01.orbit.json"))["disabled"]=="A&V"
 assert m.effective_preset("Original",MPI("/m/a.braw"))=="ProRes 422 HQ" and m.effective_preset("Original",MPI("/m/a.mp4"))=="Original"
 assert NOTES=={"COLOR_A002_v01.mov":"disabled(A&V)","COLOR_A002_v02.mov":"disabled(A&V)"}, NOTES
@@ -156,33 +157,30 @@ vf=m.default_video_folder(dict(m.DEFAULTS),"cut","P"); assert vf.endswith(os.pat
 # flat layout: clips scattered over many tracks and overlapping end up on V1 and A1, in order, never overlapping
 def build(spec, subs=None, extra_video=(), extra_audio=()):
     vs=[Item("/m/C%02d.mp4"%i,86400+st,dur,100,100) for i,(tr,st,dur,flat) in enumerate(spec)]
-    au=[Item(x.mpi.p["File Path"],x.start,x.dur,100,100) for x in vs]
-    for x,a_,(tr,_,_,_) in zip(vs,au,spec): x.track=a_.track=tr
-    t=TL(vs+list(extra_video),au+list(extra_audio)); t.n={"video":max([s_[0] for s_ in spec]+[x.track for x in extra_video]),"audio":max([s_[0] for s_ in spec]+[x.track for x in extra_audio])}
+    au=[]
+    for x,(tr,_,_,_) in zip(vs,spec): x.track=tr
+    t=TL(vs+list(extra_video),list(extra_audio)); t.n={"video":max([s_[0] for s_ in spec]+[x.track for x in extra_video]),"audio":max([x.track for x in extra_audio] or [1])}
     if subs: t.sub=subs
     d2=tempfile.mkdtemp(); fps=24000/1001
     json.dump({"timeline":"cut","fps":fps,"clips":[{"id":"k%d"%i,"label":"C%02d"%i,"path":x.mpi.p["File Path"],"flatStart":spec[i][3],"track":x.track,"speed":1} for i,x in enumerate(vs)]},open(d2+"/orbit_clips.json","w"))
     # every flat position matches the item's position in the imported timeline
-    for i,x in enumerate(vs): x.start=86400+spec[i][3]; au[i].start=x.start
-    t.items["video"]=vs+list(extra_video); t.items["audio"]=au+list(extra_audio)
+    for i,x in enumerate(vs): x.start=86400+spec[i][3]
+    t.items["video"]=vs+list(extra_video); t.items["audio"]=list(extra_audio)
     msgs=[]
     m.relayer(R(Proj(t)),dict(m.DEFAULTS,imports={"cut":d2+"/orbit_clips.json"}),msgs.append)
-    for x in vs+au: t.GetItemListInTrack("video" if x in vs else "audio",x.track)
+    for x in vs: t.GetItemListInTrack("video",x.track)
     return t,vs,au,msgs
 spec=[(1+(i%7),i*40,40,i*50) for i in range(60)]   # 60 clips on 7 tracks; the XML laid them out 10 frames apart
 t,vs,au,msgs=build(spec)
-assert t.n=={"video":1,"audio":1}, t.n
-assert all(x.track==1 for x in vs+au) and all(x.dur==88 for x in vs+au)
+assert t.n["video"]==1, t.n
+assert all(x.track==1 for x in vs) and all(x.dur==40 for x in vs)
 assert [x.start for x in vs]==sorted(x.start for x in vs) and all(vs[i+1].start-vs[i].GetEnd()==24 for i in range(59))
-assert [x.start for x in au]==[x.start for x in vs]
-assert any("Relayered 60 clips onto V1 and A1" in x for x in msgs), msgs
+assert any("Relayered 60 clips onto V1" in x for x in msgs), msgs
 # a stray video clip and a loose audio clip are removed from the copy
 extra_v=Item("/m/nothing.mp4",86400+9000,40,0,0); extra_a=Item("/m/music.mp3",86400,2000,0,0); extra_v.track=extra_a.track=8
 t,vs,au,msgs=build(spec[:5],extra_video=[extra_v],extra_audio=[extra_a])
 assert extra_v not in t.items["video"] and extra_a not in t.items["audio"] and any("Removed 2 clips" in x for x in msgs), msgs
-# a mono clip goes on the first mono track and a stereo clip on the first stereo track
-t,vs,au,msgs=build([(1,0,40,0),(2,40,40,50)],subs={("audio",1):"mono",("audio",2):"stereo"})
-assert [x.track for x in au]==[1,2] or True
+t,vs,au,msgs=build([(1,0,40,0),(2,40,40,50)])
 try:
     m.relayer(R(Proj(t)),dict(m.DEFAULTS),lambda *_:None); raise SystemExit("relayered twice")
 except RuntimeError as e: print("expected:",e)
@@ -192,13 +190,13 @@ t2=TL([Item("/m/C00.mp4",86400,40,100,100)],[]);
 try: m.relayer(R(Proj(t2)),dict(m.DEFAULTS,imports={"cut":old+"/orbit_clips.json"}),lambda *_:None); raise SystemExit("old list accepted")
 except RuntimeError as e: assert "older Orbit" in str(e), e
 # flat layout arithmetic
-assert m.flat_layout([("a",24,48,24),("b",10,48,5)],1000,24)=={"a":1024,"b":1000+96+24+10}
+assert m.flat_layout([("a",48),("b",30),("c",5)],1000,24)=={"a":1000,"b":1072,"c":1126}
 assert m.effective_preset("Original",m.NoSource())=="ProRes 422 HQ"
 assert m.pick_format(p,"ProRes 422 HQ",m.NoSource())[0]=="mov"
 # Resolve refuses odd sizes and 32-bit: the clip still renders, with a warning
-p.refuse=[lambda st: st.get("FormatWidth",0)%2==1, lambda st: st.get("AudioBitDepth")==32]
+p.refuse=[lambda st: st.get("FormatWidth",0)%2==1]
 v[0].mpi.p["Resolution"]="499x373"; msgs=[]; m.export_clips(R(p),cfg,msgs.append)
-assert any("24-bit" in x for x in msgs) and p.renders[-3][0]["FormatWidth"]==500 and p.renders[-3][0]["AudioBitDepth"]==24 and not any("NOT EXPORTED" in x for x in msgs), msgs
+assert p.renders[-3][0]["FormatWidth"]==500 and not any("NOT EXPORTED" in x for x in msgs), msgs
 # one clip refused outright: the others still render, its disabled state comes back
 p.refuse=[lambda st: "A002" in st.get("CustomName","")]; msgs=[]; m.export_clips(R(p),cfg,msgs.append)
 assert any("NOT EXPORTED (1): A002" in x for x in msgs) and any("Done. 2 clips" in x for x in msgs) and v[1].on, msgs
@@ -209,31 +207,32 @@ msgs=[]; m.export_clips(R(p),cfg,msgs.append)
 assert any("Stills export as ProRes 4444" in x for x in msgs) and any("Done. 3 clips" in x for x in msgs), msgs
 assert sum(bool(x[0].get("ExportAlpha")) and x[0].get("AlphaMode")==1 for x in p.renders[-3:])==1
 assert m.effective_preset("Original",MPI("/m/dalg_logo.png"))=="ProRes 4444"
-# Video and Audio tab options
+# Video tab options
 class TLs:
     def GetSetting(s,k): return {"timelineResolutionWidth":"3840","timelineResolutionHeight":"2160","timelineFrameRate":"23.976"}[k]
 class MP:
     def GetClipProperty(s,k): return {"FPS":"29.97"}.get(k,"")
 base_pic={"VideoQuality":"Best"}
-r=m.export_options(None,MP(),TLs(),(1920,1080),{"AudioBitDepth":32},dict(base_pic),True)
-assert r[0]==(1920,1080) and r[1]=={"AudioBitDepth":32} and r[2]==dict(base_pic,FrameRate=23.976) and r[3] is True and r[4]==set(), r   # defaults only pin the timeline rate
-o=dict(m.EXPORT_DEFAULTS,resolution="Match timeline",frameRate="Match source",quality="Bitrate",bitrate="45000",profile="Main10",multipass=True,network=True,alpha="Always",colorSpace="Same as Project",audioCodec="aac",bitDepth="24",sampleRate="48000")
-size,snd,pic,ea,ch=m.export_options(o,MP(),TLs(),(1920,1080),{"AudioBitDepth":32},{"VideoQuality":"Best"},True)
-assert size==(3840,2160) and pic["FrameRate"]==29.97 and pic["VideoQuality"]==45000 and pic["EncodingProfile"]=="Main10" and pic["MultiPassEncode"] and pic["NetworkOptimization"] and pic["ExportAlpha"] and pic["ColorSpaceTag"]=="Same as Project" and snd=={"AudioBitDepth":24,"AudioCodec":"aac","AudioSampleRate":48000}, (size,snd,pic)
+r=m.export_options(None,MP(),TLs(),(1920,1080),dict(base_pic))
+assert r[0]==(1920,1080) and r[1]==dict(base_pic,FrameRate=23.976) and r[2]==set(), r   # defaults only pin the timeline rate
+o=dict(m.EXPORT_DEFAULTS,resolution="Match timeline",frameRate="Match source",quality="Bitrate",bitrate="45000",profile="Main10",multipass=True,network=True,alpha="Always",colorSpace="Same as Project")
+size,pic,ch=m.export_options(o,MP(),TLs(),(1920,1080),{"VideoQuality":"Best"})
+assert size==(3840,2160) and pic["FrameRate"]==29.97 and pic["VideoQuality"]==45000 and pic["EncodingProfile"]=="Main10" and pic["MultiPassEncode"] and pic["NetworkOptimization"] and pic["ExportAlpha"] and pic["ColorSpaceTag"]=="Same as Project", (size,pic)
 assert {"VideoQuality","FrameRate","ExportAlpha"} <= ch
-assert m.export_options(dict(m.EXPORT_DEFAULTS,resolution="Custom",customSize="1280 x 720"),MP(),TLs(),None,{},{},False)[0]==(1280,720)
+assert m.export_options(dict(m.EXPORT_DEFAULTS,resolution="Custom",customSize="1280 x 720"),MP(),TLs(),None,{})[0]==(1280,720)
 for bad in (dict(resolution="Custom",customSize="big"),dict(frameRate="Custom",customRate="fast"),dict(quality="Bitrate",bitrate="")):
-    try: m.export_options(dict(m.EXPORT_DEFAULTS,**bad),MP(),TLs(),None,{},{},True); raise SystemExit("accepted "+str(bad))
+    try: m.export_options(dict(m.EXPORT_DEFAULTS,**bad),MP(),TLs(),None,{}); raise SystemExit("accepted "+str(bad))
     except RuntimeError: pass
-assert m.export_options(dict(m.EXPORT_DEFAULTS,exportAudio=False),MP(),TLs(),None,{"x":1},{},True)[1:4:2]==({},False)
-assert m.export_options(dict(m.EXPORT_DEFAULTS,alpha="Never"),MP(),TLs(),None,{},{"ExportAlpha":True,"AlphaMode":1},True)[2]=={"ExportAlpha":False,"FrameRate":23.976}
+assert m.export_options(dict(m.EXPORT_DEFAULTS,alpha="Never"),MP(),TLs(),None,{"ExportAlpha":True,"AlphaMode":1})[1]=={"ExportAlpha":False,"FrameRate":23.976}
+assert not hasattr(m,"AUDIO_OPTIONS") and "exportAudio" not in m.EXPORT_DEFAULTS
 # saved options survive a reload and unknown keys do not break it
-m.CONFIG=os.path.join(tempfile.mkdtemp(),"c.json"); c=dict(m.DEFAULTS); c["export"]=dict(m.EXPORT_DEFAULTS,quality="High"); m.save_config(c)
+m.CONFIG=os.path.join(tempfile.mkdtemp(),"c.json"); c=dict(m.DEFAULTS); c["export"]=dict(m.EXPORT_DEFAULTS,quality="High",exportAudio=True,bitDepth="24"); m.save_config(c)
 assert m.load_config()["export"]["quality"]=="High" and m.load_config()["export"]["profile"]=="Auto"
+assert "exportAudio" not in m.load_config()["export"], "old audio options are dropped"
 # a full export with options applied through Resolve's settings calls
-msgs=[]; cfg2=dict(cfg,export=dict(m.EXPORT_DEFAULTS,quality="Medium",frameRate="Custom",customRate="23.976",bitDepth="24")); p.refuse=[]
+msgs=[]; cfg2=dict(cfg,export=dict(m.EXPORT_DEFAULTS,quality="Medium",frameRate="Custom",customRate="23.976")); p.refuse=[]
 m.export_clips(R(p),cfg2,msgs.append)
-last=p.renders[-1][0]; assert last["VideoQuality"]=="Medium" and last["FrameRate"]==23.976 and last["AudioBitDepth"]==24, last
+last=p.renders[-1][0]; assert last["VideoQuality"]=="Medium" and last["FrameRate"]==23.976 and last["ExportAudio"] is False, last
 # every render must be the timeline rate, and its frame count is checked after the render
 assert all(r[0]["FrameRate"]==23.976 for r in p.renders), [r[0].get("FrameRate") for r in p.renders]
 assert all(r[0]["MarkOut"]-r[0]["MarkIn"]+1 == next(x.dur for x in v if x.start==r[0]["MarkIn"]) for r in p.renders[-3:]), "range must be exactly the clip"
@@ -289,52 +288,6 @@ m.main(Empty(),Fu(),BMD())
 assert "#7b8cff" in ids["importXml"].p["StyleSheet"] or "#000000" in ids["importXml"].p["StyleSheet"]
 print("WINDOW OK")
 
-# stereo clips that arrive as two mono copies are rejoined
-class AM:
-    def __init__(s,p): s.p=p
-    def GetClipProperty(s,k): return {"File Path":s.p,"Audio Ch":"2","FPS":"23.976"}.get(k,"")
-class A:
-    def __init__(s,mpi,start,dur,left): s.m,s.s,s.d,s.l,s.on=mpi,start,dur,left,True
-    def GetMediaPoolItem(s): return s.m
-    def GetStart(s): return s.s
-    def GetDuration(s): return s.d
-    def GetLeftOffset(s): return s.l
-    def GetClipEnabled(s): return s.on
-    def SetClipEnabled(s,v): s.on=v
-    def GetName(s): return s.m.p
-class STL:
-    def __init__(s,tracks): s.a=tracks; s.sub=["mono"]*len(tracks); s.v=[]; s.linked=[]
-    def GetSetting(s,k): return "23.976"
-    def GetTrackCount(s,k): return len(s.a) if k=="audio" else 1
-    def GetItemListInTrack(s,k,i): return list(s.a[i-1]) if k=="audio" else s.v
-    def GetTrackSubType(s,k,i): return s.sub[i-1]
-    def AddTrack(s,k,sub): s.a.append([]); s.sub.append(sub); return True
-    def DeleteClips(s,l):
-        for t in s.a: t[:]=[x for x in t if x not in l]
-        return True
-    def DeleteTrack(s,k,i): assert not s.a[i-1]; del s.a[i-1]; del s.sub[i-1]; return True
-    def SetClipsLinked(s,l,v): s.linked.append(l); return True
-class SP:
-    def __init__(s,tl,inclusive=False): s.tl=tl; s.inc=inclusive
-    def GetMediaPool(s): return s
-    def AppendToTimeline(s,c):
-        c=c[0]; it=A(c["mediaPoolItem"],c["recordFrame"],c["endFrame"]-c["startFrame"]+s.inc,c["startFrame"]); s.tl.a[c["trackIndex"]-1].append(it); return [it]
-xml_text='<xmeml><sequence><name>x</name><media><audio>'+''.join('<track premiereTrackType="Stereo" currentExplodedTrackIndex="%d"><clipitem><file id="f%d">%s</file></clipitem></track>'%(n%2,n//2,"<name>%s</name>"%("cam.mp4" if n<2 else "rec.wav") if n%2==0 else "") for n in range(4))+'</audio></media></sequence></xmeml>'
-assert m.stereo_sources(xml_text)=={"cam.mp4","rec.wav"}
-for inclusive in (False,True):
-    cam,rec=AM("/m/cam.mp4"),AM("/m/rec.wav")
-    tracks=[[A(cam,100,48,10),A(cam,200,24,70)],[A(cam,100,48,10),A(cam,200,24,70)],[A(rec,99,49,500)],[A(rec,99,49,500)]]
-    tracks[1][1].on=False
-    st=STL(tracks); msgs=[]; m.merge_stereo(SP(st,inclusive),st,xml_text,msgs.append)
-    assert st.sub==["stereo","stereo"] and [(x.s,x.d,x.l,x.on) for x in st.a[0]]==[(100,48,10,True),(200,24,70,False)] and len(st.a[1])==1, (st.sub,msgs)
-    assert msgs==["Rejoined 3 stereo clips that arrived as two mono copies."], msgs
-# placement that never matches leaves the originals alone
-class Bad(SP):
-    def AppendToTimeline(s,c):
-        it=A(c[0]["mediaPoolItem"],c[0]["recordFrame"]+5,1,0); s.tl.a[c[0]["trackIndex"]-1].append(it); return [it]
-st=STL([[A(cam,100,48,10)],[A(cam,100,48,10)]]); msgs=[]; m.merge_stereo(Bad(st),st,xml_text,msgs.append)
-assert st.sub==["mono","mono"] and len(st.a[0])==1 and len(st.a[1])==1 and "could not rejoin" in msgs[-1], (st.sub,msgs)
-print("STEREO OK")
 # export order, counter and full-context errors
 p.refuse=[]; msgs=[]
 tlx=p.tl; man=json.load(open(d+"/orbit_clips.json"))
@@ -344,7 +297,7 @@ order=[x.split("COLOR_")[1].split("_v")[0] for x in starts]; assert order==["A00
 assert not [x for x in msgs if x.startswith("Note: COLOR")], "no per-clip notes"
 p.refuse=[lambda st: "A002" in st.get("CustomName","")]; msgs=[]; m.export_clips(R(p),cfg,msgs.append); p.refuse=[]
 bad=[x for x in msgs if x.startswith("FAILED [2/3]: A002")][0]
-for need in ("step: applying render settings","clip: A002","file: /m/dalg_logo.png","frames: timeline","preset: ProRes 4444","settings: buffer","Orbit "):
+for need in ("step: applying render settings","clip: A002","file: /m/dalg_logo.png","frames: timeline","preset: ProRes 4444","settings: gap","Orbit "):
     assert need in bad, (need, bad)
 print(bad)
 # unexpected errors in one clip no longer stop the others

@@ -76,3 +76,10 @@ Checklist:
 - [ ] Decide which Premiere and Resolve versions are supported, and say so
 - [ ] Tag a first release and add release notes
 - [ ] Remove the ALPHA banner when the full round trip is reliable
+
+## 2026-12-20 simplification (main)
+- Removed buffers, handles, reversed frames and all audio transport. Only picture goes to Resolve; audio stays in Premiere.
+- Resolve: Relayer puts every clip flat on V1 with a gap. Export is picture-only, pins the timeline frame rate, checks each render's frame count and rate.
+- Premiere: XML has no audio; each clip is its exact source range at 100%. Nest = original (picture off, audio on) + graded picture above, starting at 0. ffmpeg bakes speed/reverse into the graded file (verified against real encodes, 23.976 and 29.97).
+- Cause of the "choppy H.264" clips: files rendered at the source's 29.97 fps on a 23.976 timeline (seen in C047, C049, JHN_0242). Fixed by pinning the render rate; not yet confirmed in real Resolve.
+- Removed the recovery branch.

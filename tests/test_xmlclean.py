@@ -31,15 +31,14 @@ print(got)
 assert got == [('a', 0, 50, 100, 150), ('c', 60, 100, 0, 40), ('b', 110, 185, 605, 680)], got
 assert all(c.findtext('enabled') == 'TRUE' and not c.findall('filter') for c in vt[0].findall('clipitem'))
 assert [e.tag for e in vt[0]][-2:] == ['enabled', 'locked'] or True
-aud = [(c.get('id'), int(c.findtext('start')), int(c.findtext('end')), int(c.findtext('in')), int(c.findtext('out'))) for t in at for c in t.findall('clipitem')]
-print(aud)
-# aa trimmed to its picture (50 long), bb lined up with B's 75 source frames, music dropped, C has no audio
-assert aud == [('aa', 0, 50, 100, 150), ('bb', 110, 185, 605, 680)], aud
-assert res['s']['audioDropped'] == 1
+# picture only: every audio track and clip is gone, and video clips keep no links to audio
+assert not at or not [c for t in at for c in t.findall('clipitem')], 'audio left in the XML'
+assert s.find('media/audio') is None or not s.findall('media/audio/track/clipitem')
+assert res['s']['audioDropped'] >= 1
+assert not list(s.iter('link')), 'a link to removed audio is left'
+assert not [f for f in s.iter('file') if f.find('media/audio') is not None], 'file definitions still describe audio'
 byk = {k['startFrame']: k for k in res['k']}
 assert byk[50]['retimed'] and byk[50]['length'] == 75 and byk[50]['srcIn'] == 605 and byk[0]['flatStart'] == 0 and byk[20]['flatStart'] == 60
-assert byk[0]['audioClips'] == 1 and byk[20]['audioClips'] == 0
-for l in s.iter('link'):
-    assert l.findtext('trackindex') == '1' and l.findtext('clipindex') == '1', ET.tostring(l)
+assert byk[0]['disabled'] == 'V' and byk[20]['disabled'] == 'A&V'
 assert s.findtext('duration') == '185'
 print('XML OK')

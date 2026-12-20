@@ -1,4 +1,4 @@
-/* Finds the newest graded version of a clip and builds reversed handles with ffmpeg. */
+/* Finds the newest graded version of a clip and puts a speed change back into it with ffmpeg. */
 (function (root) {
   var fs = require('fs'), path = require('path'), cp = require('child_process');
 
@@ -66,108 +66,51 @@
       video: ['-c:v', 'prores_ks', '-profile:v', alpha ? '4' : '3', '-pix_fmt', alpha ? 'yuva444p10le' : 'yuv422p10le'] };
   }
 
-  async function makeReverse(ffmpeg, src, first, count, fps, hasAudio, out) {
-    var info = probe(ffmpeg, src), enc = encoding(info);
-    // Frame numbers are in timeline frames. The file may run at another rate (29.97 on a 23.976 timeline), so cut by
-    // time and conform to the timeline rate afterwards.
-    var F = exactNumber(fps), t0 = (first / F).toFixed(6), t1 = ((first + count) / F).toFixed(6);
-    var vf = 'setpts=PTS-STARTPTS,trim=start=' + t0 + ':end=' + t1 + ',setpts=PTS-STARTPTS,reverse,setpts=PTS-STARTPTS,fps=fps=' + exactRate(fps) + ':round=near';
-    var args = ['-y', '-v', 'error', '-i', src];
-    if (hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=' + enc.rate + ':cl=stereo');
-    args.push('-map', '0:v:0', '-vf', vf);
-    if (hasAudio) args.push('-map', '1:a:0', '-c:a', 'pcm_f32le', '-t', String(count / fps));
-    args = args.concat(enc.video, ['-frames:v', String(count)], enc.tags, [out]);
-    var r = await run(ffmpeg, args, 'making reversed handles ' + path.basename(out));
-    if (r.status !== 0) fail('Making reversed handles', r, args);
-    return out;
-  }
-
-  /* Plan for a speed change. Everything is in frames of the sequence. The graded file runs at 100%; the copy runs at
-     `speed` (reversed first if asked). The first frame of the clip stays on the same source frame, so the picture
-     lines up with the clip inside the nest, which keeps Premiere's own speed.
-       head, body, tail: frames of the graded file before, inside and after the clip's own picture
-       length: how long the clip is on the timeline */
-  function retimePlan(data, speed, reversed, length) {
-    var head = reversed ? data.tailFrames : data.headFrames, tail = reversed ? data.headFrames : data.tailFrames;
-    var total = data.totalFrames;
-    var before = Math.round(head / speed);                   // output frames ahead of the clip
-    var frames = Math.floor(before + (total - 1 - head) / speed) + 1;
-    return { before: before, frames: frames, length: length, head: head, total: total,
-      shift: before - head / speed,                          // output frames to add to every time stamp
-      after: Math.max(0, frames - before - length),
-      handle: Math.round(data.handleFrames / speed) };
-  }
-
+  /* Puts a speed change back into a graded clip.
+     Resolve exports the clip at 100%: exactly the source frames the clip uses, nothing before or after. The copy made
+     here runs at `speed` (backwards first if the clip is reversed) and is exactly `length` timeline frames long, so it
+     lines up with the clip inside the nest and Premiere's own speed is not needed on it.
+     Works by time, so a file at another frame rate (29.97 on a 23.976 timeline) lines up too. */
   async function retimeGraded(ffmpeg, src, data, speed, reversed, length) {
-    var plan = retimePlan(data, speed, reversed, length), fps = data.fps;
+    var fps = data.fps;
     if (reversed && data.totalFrames > 900) {
       throw new Error('This clip is reversed and ' + data.totalFrames + ' frames long. Orbit can only reverse up to 900 frames. Set Reverse on its nest by hand.');
     }
-    var tag = '_x' + Math.round(speed * 1000) + (reversed ? 'R' : '');
+    var tag = '_x' + Math.round(speed * 1000) + (reversed ? 'R' : '') + '_' + length + 'f';
     var out = src.replace(/\.[^.]+$/, '') + tag + '.mov';
     var cached = fs.existsSync(out) && fs.statSync(out).size > 0 && fs.statSync(out).mtimeMs >= fs.statSync(src).mtimeMs;
     var info = probe(ffmpeg, src), enc = encoding(info);
     if (!cached) {
-      // Output slot j shows the frame that lands within half a frame of j. The half-frame bias plus round=down makes
-      // that window [j-0.5, j+0.5), so a frame that falls exactly on a slot (the clip's first frame) is never lost to
-      // a rounding tie. One extra frame of lead-in keeps every time stamp above zero; it is trimmed off again.
-      // Time based, so a file at another frame rate (29.97 on a 23.976 timeline) lines up too. Hsec is how far into
-      // the file the clip's own picture starts. For a file at the timeline rate this is the same as counting frames.
-      var F = exactNumber(fps), Hsec = (plan.head / F).toFixed(9), lead = ((plan.before + 1.5001) / F).toFixed(9);
-      var pts = '((N/FR-' + Hsec + ')/' + speed + '+' + lead + ')/TB';
+      // Output slot j shows the frame that lands within half a frame of j. A lead-in of one and a half frames plus
+      // round=down puts that window at [j-0.5, j+0.5), so a frame exactly on a slot is never lost to a rounding tie.
+      // The extra frame is trimmed off again.
+      var F = exactNumber(fps), lead = (1.5001 / F).toFixed(9);
+      var pts = '((N/FR)/' + speed + '+' + lead + ')/TB';
       var vf = (reversed ? 'reverse,' : '') + 'setpts=' + pts + ',fps=fps=' + exactRate(fps) + ':round=down:start_time=0,trim=start_frame=1,setpts=PTS-STARTPTS';
-      var args = ['-y', '-v', 'error', '-i', src, '-map', '0:v:0', '-vf', vf];
-      if (data.hasAudio) {
-        // Same pitch change Premiere makes when it speeds audio up, lined up to the same frame as the picture.
-        var delay = plan.shift / fps, sr = enc.rate;
-        var af = (reversed ? 'areverse,' : '') + 'asetrate=' + (sr * speed) + ',aresample=' + sr +
-          (delay > 0 ? ',adelay=' + Math.round(delay * 1000) + ':all=1' : delay < 0 ? ',atrim=start=' + (-delay) + ',asetpts=PTS-STARTPTS' : '') +
-          ',apad';
-        args.push('-map', '0:a:0', '-af', af, '-c:a', 'pcm_f32le', '-t', String(plan.frames / fps));
-      }
-      args = args.concat(enc.video, ['-frames:v', String(plan.frames)], enc.tags, [out]);
-      note('Re-encoding ' + path.basename(src) + ' at ' + Math.round(speed * 1000) / 10 + '%' + (reversed ? ' reversed' : '') + ' (' + plan.frames + ' frames). This can take a while on 4K.');
+      var args = ['-y', '-v', 'error', '-i', src, '-map', '0:v:0', '-an', '-vf', vf].concat(enc.video, ['-frames:v', String(length)], enc.tags, [out]);
+      note('Re-encoding ' + path.basename(src) + ' at ' + Math.round(speed * 1000) / 10 + '%' + (reversed ? ' reversed' : '') + ' (' + length + ' frames). This can take a while on 4K.');
       var r = await run(ffmpeg, args, 'speed change for ' + path.basename(src));
       if (r.status !== 0) fail('Putting the ' + Math.round(speed * 100) + '% speed' + (reversed ? ' and reverse' : '') + ' back into ' + path.basename(src), r, args);
     }
-    return { file: out, plan: plan,
-      data: { file: path.basename(out), fps: fps, headFrames: plan.before, bodyFrames: length, tailFrames: plan.after,
-              handleFrames: plan.handle, totalFrames: plan.frames, hasAudio: data.hasAudio, disabled: data.disabled } };
+    return { file: out, frames: length };
   }
 
-  /* Returns paths and positions (seconds inside the nest) for one graded clip.
-     speed and reversed come from the clip in Premiere; length is its length on the timeline, in frames. */
-  async function buildPieces(cfg, graded, data, buffer, reverse, speed, reversed, length) {
-    var fps = data.fps, want = Math.round(buffer * fps), src = path.join(graded, data.file);
-    if (data.handleFrames !== want) throw new Error('Buffer mismatch: Resolve used ' + (data.handleFrames / fps).toFixed(2) + 's, Premiere is set to ' + buffer + 's.');
+  /* The file to put on top of a clip. `speed` and `reversed` come from the clip in Premiere; `length` is its length on
+     the timeline in frames. Returns { color: path to the file, frames, retimed, warn }. */
+  async function prepare(cfg, graded, data, speed, reversed, length) {
+    var src = path.join(graded, data.file);
     speed = speed || 1;
-    var changed = Math.abs(speed - 1) > 0.001 || !!reversed;
+    var changed = Math.abs(speed - 1) > 0.001 || !!reversed, out;
     if (changed) {
       var baked = await retimeGraded(cfg.ffmpeg, src, data, speed, reversed, length);
-      src = baked.file;
-      data = baked.data;
-      want = data.handleFrames;
-    }
-    var head = Math.min(data.headFrames, want), tail = Math.min(data.tailFrames, want);
-    var out = { color: src, colorAt: (want - head) / fps, pieces: [], body: data.bodyFrames / fps, handle: want / fps,
-      handleFrames: want, hasAudio: data.hasAudio !== false, speed: speed, retimed: changed };
-    var stem = src.replace(/\.[^.]+$/, '');
-    async function piece(tag, count, at, atStart) {
-      if (count <= 0) return;
-      if (count > data.totalFrames) throw new Error(data.file + ' is too short to fill the handle by reversing it.');
-      var spare = data.totalFrames > count ? 1 : 0;  // skip the boundary frame so it is not shown twice
-      var first = atStart ? spare : data.totalFrames - count - spare;
-      var file = stem + '_rev' + tag + '.mov';
-      var made = fs.existsSync(file) && fs.statSync(file).size > 0 && fs.statSync(file).mtimeMs >= fs.statSync(src).mtimeMs;
-      if (!made) await makeReverse(cfg.ffmpeg, src, first, count, fps, data.hasAudio, file);
-      out.pieces.push({ path: file, at: at });
-    }
-    if (reverse === false) return out;  // leave missing handles empty
-    await piece('HEAD', want - head, 0, true);
-    await piece('TAIL', want - tail, (want + data.bodyFrames + tail) / fps, false);
+      out = { color: baked.file, frames: baked.frames, retimed: true };
+    } else out = { color: src, frames: data.totalFrames, retimed: false };
+    // A graded file that is not the length of the clip means the clip was trimmed after it was exported.
+    if (changed && Math.floor(data.totalFrames / speed) < length - 1) out.warn = 'the graded file only has ' + data.totalFrames + ' frames, so at ' + Math.round(speed * 100) + '% it runs out ' + (length - Math.floor(data.totalFrames / speed)) + ' frames early.';
+    else if (Math.abs(out.frames - length) > 1 && !changed) out.warn = 'the graded file has ' + out.frames + ' frames but the clip is ' + length + ' frames long. Trimmed since the export?';
     return out;
   }
-  var api = { latestGraded: latestGraded, makeReverse: makeReverse, buildPieces: buildPieces, retimePlan: retimePlan, retimeGraded: retimeGraded, setNote: function (fn) { note = fn || function () {}; } };
+  var api = { latestGraded: latestGraded, prepare: prepare, retimeGraded: retimeGraded, setNote: function (fn) { note = fn || function () {}; } };
   root.Handles = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : this);
