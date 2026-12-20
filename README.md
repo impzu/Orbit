@@ -30,7 +30,7 @@ again. Orbit automates those steps.
 4. **Grade** each shot, including disabled ones.
 5. **Resolve: Export graded clips.** Every clip is rendered on its own, with its own audio at 32-bit float.
 6. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
-   (a timeline inside a clip) named `NEST_<clip>`, placed in a `NESTS` bin with the original's label color and
+   (a timeline inside a clip) named `NEST_<clip>`, placed in an `ORBIT/NESTS` bin (graded files go in `ORBIT/GRADED`) with the original's label color and
    effects. A nest holds only that one clip's picture and audio, nothing else from the timeline. Inside, the
    original is switched off and the graded file plays on the track above it. If a clip was sped up, slowed down
    or reversed, Orbit puts that back into the graded file (see below).
@@ -68,7 +68,6 @@ The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which t
 | Video folder | Premiere, per project | Where graded clips go. Resolve renders to the same place |
 | Reverse out of bounds handles | Premiere (Main tab) | Fill missing handle footage with reversed frames (on by default) |
 | ffmpeg | Premiere | Full path, if it is not found automatically |
-| Bin for nests | Premiere | Default `NESTS` |
 | File name | Resolve | Default `COLOR_{name}_v{version}`; also `{timeline}` and `{date}` |
 | Export preset | Resolve | See below |
 | Use original audio in nests | Premiere (Main tab) | Play the clip's own audio inside the nest instead of the audio Resolve rendered (off by default) |
@@ -95,10 +94,10 @@ Premiere rather than the file.
 Every Export timeline XML makes a new folder named after the timeline and the time, so an older export is never
 overwritten. Import in Premiere uses the newest one (the one `last_export.json` points to).
 
-If the project has never been saved, Orbit uses `%APPDATA%\Orbit\projects\<project name>\` until it is.
-Other settings (buffer, theme and so on) stay in `%APPDATA%\Orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
+If the project has never been saved, Orbit uses `%APPDATA%\orbit\projects\<project name>\` until it is.
+Other settings (buffer, theme and so on) stay in `%APPDATA%\orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
 
-`%APPDATA%\Orbit\last_export.json` remembers where the last export went: `xml` (written when Premiere exports)
+`%APPDATA%\orbit\last_export.json` remembers where the last export went: `xml` (written when Premiere exports)
 and `graded` (written when Resolve exports). Resolve's **Import XML** dialog opens in the `xml` folder, and
 Premiere's import buttons use both folders first, falling back to the open project's own. The log shows
 which folders were used.
@@ -171,7 +170,7 @@ mode: the picture should be black.
 | `No clips matched` | Export again from Premiere and import the new XML |
 | `This clip list was made by an older Orbit` | Export the timeline again from Premiere, then Import XML, Relayer and export from Resolve |
 | Errors that say `STOPPED while ...` or `FAILED` | The message names the step, clip, file and settings. Copy all of it into a GitHub issue |
-| A panel closes or Premiere stops responding | Send `%APPDATA%\Orbit\orbit_log.txt`. Both panels add to this one file and never clear it. Each time a panel opens, and each action, gets a marker line (`[Premiere]` or `[Resolve]`) |
+| A panel closes or Premiere stops responding | Send `%APPDATA%\orbit\orbit_log.txt`. Both panels add to this one file and never clear it. Each time a panel opens, and each action, gets a marker line (`[Premiere]` or `[Resolve]`) |
 | `CHECK`, `FAILED` or `NOT EXPORTED` in the Resolve log | Check the clips it names. Send the log if it keeps happening |
 | Anything that says `STOPPED` | Copy the message from the log into a GitHub issue |
 

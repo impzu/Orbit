@@ -121,12 +121,17 @@ function orbitPrepare(a) {
   });
 }
 
-function orbitBin(name) {
-  var root = app.project.rootItem;
-  for (var i = 0; i < root.children.numItems; i++) {
-    if (root.children[i].name === name && root.children[i].type === ProjectItemType.BIN) return root.children[i];
+// Finds or makes a bin by path, e.g. 'ORBIT/NESTS'.
+function orbitBin(path) {
+  var parts = String(path).split('/'), cur = app.project.rootItem;
+  for (var p = 0; p < parts.length; p++) {
+    var found = null;
+    for (var i = 0; i < cur.children.numItems; i++) {
+      if (cur.children[i].name === parts[p] && cur.children[i].type === ProjectItemType.BIN) { found = cur.children[i]; break; }
+    }
+    cur = found || cur.createBin(parts[p]);
   }
-  return root.createBin(name);
+  return cur;
 }
 function orbitImport(path, bin) {
   var i;
@@ -290,7 +295,7 @@ function orbitPrune(nest, key, vt, tol, keepAudio) {
 function orbitTrace(msg) {
   try {
     var d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; };
-    var f = new File(Folder.userData.fsName + '/Orbit/orbit_log.txt');
+    var f = new File(Folder.userData.fsName + '/orbit/orbit_log.txt');
     f.encoding = 'UTF-8'; f.open('a');
     f.write(d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + '  [Premiere]    ... ' + msg + '\n');
     f.close();
@@ -335,7 +340,7 @@ function orbitNest(a) {
     var nest = seq.createSubsequence(true);
     if (!nest) throw new Error('Premiere could not create the nest for ' + job.label);
     nest.name = 'NEST_' + job.label;
-    var nestItem = nest.projectItem, bin = orbitBin(args.bin);
+    var nestItem = nest.projectItem, bin = orbitBin('ORBIT/NESTS'), gradedBin = orbitBin('ORBIT/GRADED');
     nestItem.moveBin(bin);
     nestItem.setColorLabel(label);
     if (size) {
@@ -403,7 +408,7 @@ function orbitNest(a) {
     step = 'adding the graded file'; orbitTrace(job.label + ': ' + step);
     var files = [{ path: job.color, at: job.colorAt }].concat(job.pieces);
     for (i = 0; i < files.length; i++) {
-      nest.overwriteClip(orbitImport(files[i].path, bin), orbitAt(files[i].at), top, top);
+      nest.overwriteClip(orbitImport(files[i].path, gradedBin), orbitAt(files[i].at), top, top);
     }
     if (useOriginal && ownAudio) orbitEach(nest.audioTracks, function (c, t) { if (t === top) c.disabled = true; });
 

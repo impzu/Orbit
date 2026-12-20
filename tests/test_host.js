@@ -31,7 +31,7 @@ clip(main.v.a,0,C,5,7,0,100);                       // no audio at all
 clip(main.v.a,0,D,7,9,0,100);clip(main.a.a,0,D,7.5,9.5,0.5);   // audio is half a second late
 clip(main.v.a,1,M,0,9,0,100);clip(main.a.a,1,M,0,9,0);   // a clip and music that cover every nest range
 main.v.a[0].arr[1].disabled=true; main.a.a[0].arr[1].disabled=true;
-const bins=[];const root={get children(){return list(bins)},createBin(n){const b={name:n,type:2,kids:[],get children(){return list(this.kids)}};bins.push(b);return b}};
+const bins=[];const root={get children(){return list(bins)},createBin(n){const b={name:n,type:2,kids:[],get children(){return list(this.kids)},createBin(m){const c={name:m,type:2,kids:[],get children(){return list(this.kids)},createBin:b.createBin};this.kids.push(c);return c}};bins.push(b);return b}};
 let active=main;
 const app={enableQE(){},project:{get activeSequence(){return active},get sequences(){const o={get numSequences(){return seqs.length}};return new Proxy(o,{get:(t,k)=>k in t?t[k]:seqs[k]})},
   rootItem:root,openSequence(id){active=seqs.find(s=>s.sequenceID===id)||active},save(){},importFiles(f,u,bin){bin.kids.push(item(f[0],f[0]));return true}}};
@@ -49,7 +49,7 @@ for(const c of list1.clips.filter(c=>c.track===1)){
   console.log(c.name,JSON.stringify(r));
 }
 const copy=seqs.find(s=>s.name==='cut_COLOR_v1');
-const subs=bins[0].kids.filter(k=>k.seq).map(k=>k.seq);
+assert.strictEqual(bins[0].name,'ORBIT');const nb=bins[0].kids.find(k=>k.name==='NESTS'),gb=bins[0].kids.find(k=>k.name==='GRADED');assert.ok(nb&&gb,'ORBIT/NESTS and ORBIT/GRADED exist');const subs=nb.kids.filter(k=>k.seq).map(k=>k.seq);
 assert.strictEqual(subs.length,4);
 // Only the clip's own picture and audio are inside each nest: the original (off), plus the graded file.
 for(const sub of subs){

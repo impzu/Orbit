@@ -4,7 +4,7 @@ Run from Workspace > Scripts > Utility > Orbit.
 import datetime, json, os, re, time
 from xml.etree import ElementTree
 
-HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"), "Orbit")
+HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"), "orbit")
 PROJECTS = os.path.join(HOME, "projects")
 CONFIG = os.path.join(HOME, "orbit_resolve.json")
 MARK = "orbit:"  # prefix of the marker data that identifies a relayered clip
@@ -987,7 +987,7 @@ def style_for(accent, template=None):
     return (template or STYLE).replace("ACCENT", accent).replace("INK", ink)
 
 
-BANNER = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Orbit", "banner.png")
+BANNER = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "orbit", "banner.png")
 
 
 def banner_text():

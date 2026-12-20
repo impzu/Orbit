@@ -1,6 +1,6 @@
 (function () {
   var fs = require('fs'), path = require('path');
-  var cfg = window.OrbitPaths.loadConfig({ version: 2, buffer: '1.0', ffmpeg: 'ffmpeg', bin: 'NESTS', theme: '#7b8cff', reverse: true, useOriginal: false });
+  var cfg = window.OrbitPaths.loadConfig({ version: 2, buffer: '1.0', ffmpeg: 'ffmpeg', theme: '#7b8cff', reverse: true, useOriginal: false });
   var PATHS = window.OrbitPaths;
   // The folders of whichever project is open right now.
   async function projectFolders() {
@@ -12,11 +12,11 @@
   function clock(d) { d = d || new Date(); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return String(n).padStart(2, '0'); }).join(':'); }
   // Say what Orbit is about to do, and remember it in case it stops there.
   function stage(text) { STEP = text; log('... ' + text); }
-  var FIELDS = ['buffer', 'ffmpeg', 'bin', 'theme'];
+  var FIELDS = ['buffer', 'ffmpeg', 'theme'];
   FIELDS.forEach(function (k) { $(k).value = cfg[k]; });
   $('reverse').checked = cfg.reverse !== false;
   $('useOriginal').checked = !!cfg.useOriginal;
-  // Everything is also appended to %APPDATA%\Orbit\orbit_log.txt, shared with the Resolve panel. The file is never cleared.
+  // Everything is also appended to %APPDATA%\orbit\orbit_log.txt, shared with the Resolve panel. The file is never cleared.
   // If Premiere stops responding, the panel's own log is gone, but this file is not.
   function fileLog(s) {
     try {
@@ -256,7 +256,7 @@
       STEP = 'nesting ' + jobs[i].label;
       log('Nesting ' + (i + 1) + '/' + jobs.length + ': ' + jobs[i].label + ' ...');
       try {
-        var r = await host('orbitNest', { job: jobs[i], bin: cfg.bin, seqId: list.seqId });
+        var r = await host('orbitNest', { job: jobs[i], seqId: list.seqId });
         r.warnings.forEach(function (w) { log(jobs[i].label + ': ' + w, 'warn'); });
         if (r.audio !== 'linked') log(jobs[i].label + ': audio ' + r.audio + '.', 'warn');
         done++;

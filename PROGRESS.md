@@ -16,7 +16,7 @@ Spec: Premiere CEP panel + Resolve Studio script. Windows only. See README.md.
 
 - [x] Tighter, centered banner; blood red theme
 
-- [x] Settings in AppData\Orbit; per-project xml and graded folders
+- [x] Settings in AppData\orbit; per-project xml and graded folders
 
 - [x] Renamed everything to Orbit; default paths shown as placeholders; new README
 - [x] Black video goes into the XML as a generated black file

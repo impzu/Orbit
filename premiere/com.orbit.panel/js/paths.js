@@ -1,7 +1,7 @@
 /* Where Orbit keeps its settings and, by default, each project's files. */
 (function (root) {
   var fs = require('fs'), path = require('path'), os = require('os');
-  var home = path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Orbit');
+  var home = path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'orbit');
 
   function safe(name) {
     return String(name).replace(/\.prproj$/i, '').replace(/[<>:"\/\\|?*]/g, '_').replace(/[. ]+$/, '') || 'Untitled';
@@ -53,7 +53,7 @@
     try {
       var saved = JSON.parse(fs.readFileSync(path.join(home, 'orbit_premiere.json'), 'utf8'));
       // Folder choices from before settings were versioned are reset to the defaults.
-      var keep = saved.version === defaults.version ? Object.keys(defaults) : ['buffer', 'ffmpeg', 'bin', 'theme'];
+      var keep = saved.version === defaults.version ? Object.keys(defaults) : ['buffer', 'ffmpeg', 'theme'];
       keep.forEach(function (k) { if (saved[k] !== undefined) defaults[k] = saved[k]; });
     } catch (e) {}
     return defaults;
