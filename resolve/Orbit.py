@@ -682,7 +682,9 @@ def apply_settings(project, tl, needed, size, video, name, log, chosen=(), refus
                 pass
             log("CHECK SIZE: %s could not render at %dx%d, so it used the timeline size." % (name, width, height))
 
-    for key, value in video.items():
+    if video and put(dict(video)):   # one call when Resolve accepts everything, which is nearly always
+        return
+    for key, value in video.items():   # otherwise one at a time, to learn which value it refused
         if key == "FrameRate" and key not in chosen and not put({key: value}):
             raise RuntimeError("Resolve refused the frame rate %s for %s. Exporting at another rate would shift every frame." % (value, name))
         if put({key: value}) or (key == "VideoQuality" and key not in chosen and value != "Best" and put({key: "Best"})):
@@ -770,6 +772,7 @@ def export_clips(resolve, cfg, log, selected=False):
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
     versions = version_table(root)   # read once; updated as each clip is exported
+    track_now = {}
     done = 0
     rendered, notes, switched, refused, suspect = [], {}, [], {}, []
     failed, failed_in_row = [], 0
@@ -789,10 +792,12 @@ def export_clips(resolve, cfg, log, selected=False):
                 if not it.GetClipEnabled():
                     switched.append(it)
                     it.SetClipEnabled(True)
-                for i in range(1, counts["video"] + 1):
-                    tl.SetTrackEnable("video", i, i == track)
-                for i in range(1, counts["audio"] + 1):
-                    tl.SetTrackEnable("audio", i, False)
+                for kind, count in (("video", counts["video"]), ("audio", counts["audio"])):
+                    for i in range(1, count + 1):
+                        want = (i == track) if kind == "video" else False
+                        if track_now.get((kind, i)) != want:   # every Resolve call is slow; only change what differs
+                            tl.SetTrackEnable(kind, i, want)
+                            track_now[(kind, i)] = want
                 step(step="choosing the file name")
                 version = next_version(root, info["id"], versions)
                 name = file_name(cfg["template"], clip["label"], version, manifest.get("timeline", ""))
