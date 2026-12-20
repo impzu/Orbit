@@ -336,3 +336,37 @@ def flaky(folder,key):
 m.next_version=flaky; msgs=[]; m.export_clips(R(p),cfg,msgs.append); m.next_version=orig
 assert any("Boom: pretend crash" in x and "at Orbit.py line" in x for x in msgs) and any("Done. 2 clips" in x for x in msgs), msgs
 print("CONTEXT OK")
+
+# ---- Copy grades: clips are matched by the id Relayer gave them ----
+class GItem(Item):
+    def __init__(s, path, uid, cid):
+        Item.__init__(s, path, 0, 10, 0, 0); s.uid = uid; s.copied_to = []
+        if cid: s.marks = {1: {"customData": m.MARK + json.dumps({"id": cid})}}
+    def CopyGrades(s, targets): s.copied_to += [t.uid for t in targets]; return True
+class GTl:
+    def __init__(s, name, its): s.name = name; s.its = its
+    def GetName(s): return s.name
+    def GetUniqueId(s): return s.name
+    def GetTrackCount(s, kind): return 1 if kind == "video" else 0
+    def GetItemListInTrack(s, kind, i): return s.its
+class GProj:
+    def __init__(s, tls, cur): s.tls = tls; s.cur = cur
+    def GetTimelineCount(s): return len(s.tls)
+    def GetTimelineByIndex(s, i): return s.tls[i - 1]
+    def GetCurrentTimeline(s): return s.cur
+class GRes:
+    def __init__(s, proj): s.proj = proj; s.pages = []
+    def GetProjectManager(s): return type("PM", (), {"GetCurrentProject": lambda self: s.proj})()
+    def GetCurrentPage(s): return "edit"
+    def OpenPage(s, p): s.pages.append(p)
+old = GTl("old_relayered", [GItem("a.mov", "o1", "A|1"), GItem("b.mov", "o2", "B|1"), GItem("c.mov", "o3", None)])
+new = GTl("new_relayered", [GItem("a.mov", "n1", "A|1"), GItem("b.mov", "n2", "B|2"), GItem("d.mov", "n3", None)])
+res = GRes(GProj([old, new], new)); out = []
+m.copy_grades(res, {}, out.append, "old_relayered")
+assert old.its[0].copied_to == ["n1"] and old.its[1].copied_to == [], (old.its[0].copied_to, old.its[1].copied_to)
+assert res.pages == ["color", "edit"], res.pages
+assert "Copied grades on 1 of 2 clips" in out[0] and "b.mov" in out[1], out
+try:
+    m.copy_grades(res, {}, out.append, "new_relayered"); assert False
+except RuntimeError: pass
+print("COPY GRADES OK")

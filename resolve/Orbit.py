@@ -282,6 +282,58 @@ def remove_empty_tracks(tl):
     return removed
 
 
+def project_timelines(project):
+    return [project.GetTimelineByIndex(i) for i in range(1, int(project.GetTimelineCount() or 0) + 1)]
+
+
+def copy_grades(resolve, cfg, log, source_name):
+    """Copy every clip's grade from an older relayered timeline to the current one, matching clips by the id Relayer gave them."""
+    step(action="Copy grades", step="checking the timelines", clip="", file="", frames="", preset="", detail="")
+    project = resolve.GetProjectManager().GetCurrentProject()
+    dst = project.GetCurrentTimeline()
+    if not dst:
+        raise RuntimeError("Open the new relayered timeline first. Grades are copied into the timeline that is open.")
+    src = next((t for t in project_timelines(project) if t and t.GetName() == source_name), None)
+    if not src:
+        raise RuntimeError("Pick the timeline to copy grades from, in the list next to the Copy grades button.")
+    if src.GetUniqueId() == dst.GetUniqueId():
+        raise RuntimeError("Open the new timeline, and pick a different one to copy from.")
+    step(timeline=dst.GetName())
+    known = {}
+    for _, it in items(src, "video"):
+        data = clip_id(it)
+        if data:
+            known.setdefault(data["id"], it)
+    if not known:
+        raise RuntimeError("'%s' has no Orbit clips. Pick a timeline that Relayer made." % source_name)
+    page = resolve.GetCurrentPage()
+    resolve.OpenPage("color")    # grades can only be copied on the Color page
+    copied, missing, failed = 0, [], []
+    try:
+        for _, it in items(dst, "video"):
+            data = clip_id(it)
+            if not data:
+                continue
+            step(step="copying grades", clip=it.GetName())
+            old = known.get(data["id"])
+            if old is None:
+                missing.append(it.GetName())
+            elif old.CopyGrades([it]):
+                copied += 1
+            else:
+                failed.append(it.GetName())
+    finally:
+        resolve.OpenPage(page)
+    total = copied + len(missing) + len(failed)
+    log("Copied grades on %d of %d clips from '%s'." % (copied, total, source_name))
+    if missing:
+        log("Not in the old timeline (a different cut, or a clip you trimmed since), so not graded: %s" % ", ".join(missing))
+    if failed:
+        log("Resolve refused to copy: %s" % ", ".join(failed))
+        if not copied:
+            log("Resolve may only copy grades between clips of the open timeline. Tell the developer this happened.")
+
+
 def relayer(resolve, cfg, log):
     step(action="Relayer", step="checking the timeline", clip="", file="", frames="", preset="", detail="")
     project = resolve.GetProjectManager().GetCurrentProject()
@@ -981,7 +1033,7 @@ THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), 
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "saveAudio", "clearLog")
+ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "saveAudio", "clearLog", "copyGrades")
 BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
 
 
@@ -1060,7 +1112,8 @@ def main(resolve, fusion, bmd):
                     button("importXml", "Import XML"),
                     text("<b>2. Relayer</b>  Puts every clip on V1 and A1 with its handles and a gap, on a copy of the timeline."),
                     button("relayer", "Relayer"),
-                    text("<b>3. Grade</b>  Grade the relayered timeline shot by shot."),
+                    text("<b>3. Grade</b>  Grade the relayered timeline shot by shot. Starting over? Copy the grades from an older relayered timeline with the same clips."),
+                    ui.HGroup({"Weight": 0}, [ui.ComboBox({"ID": "copyFrom", "Weight": 1}), button("copyGrades", "Copy grades")]),
                     text("<b>4. Export</b>  Renders every clip on its own into the GRADED folder."),
                     button("export", "Export graded clips"),
                     # The log lives on this page so it fills all the space under the buttons.
@@ -1152,6 +1205,21 @@ def main(resolve, fusion, bmd):
             apply_theme(THEMES[i][1])
         label_theme(ui_items["theme"].Text)
 
+    def refresh_timelines():
+        """List the project's other timelines next to the Copy grades button, newest last and picked."""
+        try:
+            project = resolve.GetProjectManager().GetCurrentProject()
+            current = project.GetCurrentTimeline()
+            names = [t.GetName() for t in project_timelines(project) if t and (not current or t.GetUniqueId() != current.GetUniqueId())]
+            keep = ui_items["copyFrom"].CurrentText
+            ui_items["copyFrom"].Clear()
+            for n in names:
+                ui_items["copyFrom"].AddItem(n)
+            if names:
+                ui_items["copyFrom"].CurrentText = keep if keep in names else names[-1]
+        except Exception:
+            pass
+
     def run(fn, name="Save settings"):
         def handler(ev):
             ui_items["log"].PlainText = ""
@@ -1160,6 +1228,7 @@ def main(resolve, fusion, bmd):
                 timed(name, (lambda: fn(resolve, cfg, log)) if fn else (lambda: log("Settings saved.")), log)
             except Exception as exc:
                 log("STOPPED: %s" % describe(exc, resolve, cfg))
+            refresh_timelines()
         return handler
 
     def browse(key):
@@ -1172,6 +1241,7 @@ def main(resolve, fusion, bmd):
 
     def switch(ev):
         ui_items["stack"].CurrentIndex = ev["Index"]
+        refresh_timelines()
         show_defaults()
 
     def preset_changed(ev):
@@ -1202,6 +1272,7 @@ def main(resolve, fusion, bmd):
     win.On.export.Clicked = run(export_clips, "Export graded clips")
     win.On.save.Clicked = run(None)
     win.On.clearLog.Clicked = run(clear_log, "Clear log")
+    win.On.copyGrades.Clicked = run(lambda r, c, l: copy_grades(r, c, l, ui_items["copyFrom"].CurrentText), "Copy grades")
     win.On.saveVideo.Clicked = run(None)
     win.On.saveAudio.Clicked = run(None)
     win.On.resetVideo.Clicked = reset(VIDEO_OPTIONS)
@@ -1236,6 +1307,7 @@ def main(resolve, fusion, bmd):
     win.On.importXml.Clicked = pick_xml
     apply_theme(cfg["theme"])
     show_defaults()
+    refresh_timelines()
     write_log("=" * 20 + " Resolve panel opened (Orbit %s) " % VERSION + "=" * 20)
     win.Show()
     disp.RunLoop()
