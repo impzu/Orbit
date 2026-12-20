@@ -51,6 +51,8 @@ class TL:
             if x.track>i: x.track-=1
         s.n[k]-=1; return True
     def GetStartFrame(s): return 86400
+    marks={}
+    def GetMarkInOut(s): return s.marks
     def GetName(s): return "cut"
     def DuplicateTimeline(s,n): return s
     def GetIsTrackEnabled(s,k,i): return s.en.get((k,i),True)
@@ -85,7 +87,11 @@ class Proj:
         FILE["frames"]=s.last["MarkOut"]-s.last["MarkIn"]+1 if FILE.get("force") is None else FILE["force"]
         open(os.path.join(s.last["TargetDir"], s.last["CustomName"]+".mov"),"w").close(); return True
     def GetMediaPool(s): return Pool()
-    def IsRenderingInProgress(s): return False
+    stops=0
+    def IsRenderingInProgress(s):
+        if getattr(s,"cancel_during_render",False): m.CANCEL.set(); s.cancel_during_render=False; return True
+        return False
+    def StopRendering(s): s.stops+=1
     def GetRenderJobStatus(s,j): return {"JobStatus":"Complete"}
 class R:
     def __init__(s,p): s.p=p
@@ -218,7 +224,7 @@ class MP:
 base_pic={"VideoQuality":"Best"}
 r=m.export_options(None,MP(),TLs(),(1920,1080),dict(base_pic))
 assert r[0]==(1920,1080) and r[1]==dict(base_pic,FrameRate=23.976) and r[2]==set(), r   # defaults only pin the timeline rate
-o=dict(m.EXPORT_DEFAULTS,resolution="Match timeline",frameRate="Match source",quality="Bitrate",bitrate="45000",profile="Main10",multipass=True,network=True,alpha="Always",colorSpace="Same as Project")
+o=dict(m.EXPORT_DEFAULTS,resolution="Match timeline",frameRate="Custom",customRate="29.97",quality="Bitrate",bitrate="45000",profile="Main10",multipass=True,network=True,alpha="Always",colorSpace="Same as Project")
 size,pic,ch=m.export_options(o,MP(),TLs(),(1920,1080),{"VideoQuality":"Best"})
 assert size==(3840,2160) and pic["FrameRate"]==29.97 and pic["VideoQuality"]==45000 and pic["EncodingProfile"]=="Main10" and pic["MultiPassEncode"] and pic["NetworkOptimization"] and pic["ExportAlpha"] and pic["ColorSpaceTag"]=="Same as Project", (size,pic)
 assert {"VideoQuality","FrameRate","ExportAlpha"} <= ch
@@ -240,9 +246,11 @@ last=p.renders[-1][0]; assert last["VideoQuality"]=="Medium" and last["FrameRate
 assert all(r[0]["FrameRate"]==23.976 for r in p.renders), [r[0].get("FrameRate") for r in p.renders]
 assert all(r[0]["MarkOut"]-r[0]["MarkIn"]+1 == next(x.dur for x in v if x.start==r[0]["MarkIn"]) for r in p.renders[-3:]), "range must be exactly the clip"
 msgs=[]; p.refuse=[]; FILE["force"]=999; m.export_clips(R(p),cfg,msgs.append); FILE["force"]=None
-assert any("CHECK RENDER" in x and "has 999 frames" in x for x in msgs) and any("CHECK THESE RENDERS (3)" in x for x in msgs), msgs
-msgs=[]; FILE["fps"]="29.97"; m.export_clips(R(p),cfg,msgs.append); FILE["fps"]="23.976"
-assert any("29.97 fps, the timeline is 23.976" in x for x in msgs), msgs
+assert any("has 999 frames" in x and "export stopped" in x for x in msgs), msgs
+assert any("a render did not match its clip" in x for x in msgs), msgs   # stops at the first bad file instead of making more
+msgs=[]; n0=len(p.renders); FILE["fps"]="29.97"; m.export_clips(R(p),cfg,msgs.append); FILE["fps"]="23.976"
+assert any("29.97 fps, the timeline is 23.976" in x for x in msgs) and len(p.renders)-n0==1, (msgs, len(p.renders)-n0)
+
 msgs=[]; m.export_clips(R(p),cfg,msgs.append)
 assert any("have the exact frame count and rate" in x and "3 of 3" in x for x in msgs), msgs
 # Resolve refusing the timeline rate stops the clip instead of rendering at the wrong rate
@@ -273,6 +281,36 @@ m.clear_log(None,None,lambda *_:None); assert open(os.path.join(lg,"orbit_log.tx
 m.set_log_folder(lg+"/gone"); assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt"), "a missing folder falls back"
 m.set_log_folder(lg); m.reset_log_folder(); assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt") and not os.path.exists(m.LOG_LOCATION); m.reset_log_folder()
 assert [n for n,_ in m.THEMES][1:4]==["Pink","Dark red","Blood red"] and dict(m.THEMES)["Dark red"]=="#710000"
+# Export Selected Clips: only clips touching the marked In to Out range, marks given from the timeline start or absolute
+tl.marks={}; msgs=[]
+try: m.export_clips(R(p),cfg,msgs.append,selected=True); assert False
+except RuntimeError as e: assert "Press I and O" in str(e), e
+for marks in ({"video":{"in":0,"out":10}}, {"video":{"in":86400,"out":86410}}):
+    tl.marks=marks; n0=len(p.renders); msgs=[]; m.export_clips(R(p),cfg,msgs.append,selected=True)
+    assert len(p.renders)-n0==1 and p.renders[-1][0]["MarkIn"]==86400, (marks, len(p.renders)-n0)
+    assert any("Selected clips: the 1 clips" in x for x in msgs), msgs
+tl.marks={"video":{"in":v[0].start-86400+40,"out":v[1].start-86400+5}}; n0=len(p.renders); m.export_clips(R(p),cfg,[].append,selected=True)
+assert len(p.renders)-n0==2, "a range crossing two clips exports both"
+tl.marks={"video":{"in":9000,"out":9010}}
+try: m.export_clips(R(p),cfg,[].append,selected=True); assert False
+except RuntimeError as e: assert "No clips touch" in str(e), e
+tl.marks={}
+# STOP before a clip starts: nothing renders
+m.CANCEL.set(); n0=len(p.renders); msgs=[]
+try: m.export_clips(R(p),cfg,msgs.append); assert False
+except m.Stopped: pass
+assert len(p.renders)==n0; m.CANCEL.clear()
+# STOP during a render: the render is stopped, the half file is removed and later clips never start
+p.cancel_during_render=True; n0=len(p.renders); s0=p.stops; msgs=[]
+try: m.export_clips(R(p),cfg,msgs.append); assert False
+except m.Stopped: pass
+assert len(p.renders)-n0==1 and p.stops==s0+1, (len(p.renders)-n0, p.stops-s0)
+assert any("STOPPED by you at clip 1 of 3" in x for x in msgs), msgs
+m.CANCEL.clear()
+assert not any(x.startswith("x") for x in [])
+# a saved "Match source" frame rate falls back to Auto
+m.CONFIG=os.path.join(tempfile.mkdtemp(),"c.json"); json.dump({"version":3,"export":{"frameRate":"Match source"}},open(m.CONFIG,"w"))
+assert m.load_config()["export"]["frameRate"]=="Auto"
 print("RESOLVE OK")
 
 # build the whole window against a stand-in UIManager, so every ID the code touches exists

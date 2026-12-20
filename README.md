@@ -28,7 +28,7 @@ Only the **picture** goes to Resolve. Audio never leaves Premiere.
    between them. Clips that are not part of the Premiere export are removed. Everything is switched on, so you
    can grade it all.
 4. **Grade** each shot, including disabled ones.
-5. **Resolve: Export graded clips.** Every clip is rendered on its own: exactly that clip's frames, picture only,
+5. **Resolve: Export Timeline** (or **Export Selected Clips**: press I and O on the timeline first, and every clip touching that range is exported; **STOP** cancels the render in progress; **Open Folder** shows the latest export). Every clip is rendered on its own: exactly that clip's frames, picture only,
    at the timeline's frame rate. Orbit checks every finished file for the right frame count and rate.
 6. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
    (a timeline inside a clip) named `NEST_<clip>`, placed in an `ORBIT/NESTS` bin (graded files go in `ORBIT/GRADED`)
@@ -92,7 +92,7 @@ Folders inside `orbit` are stored relative to it, so you can move the whole proj
 Premiere rather than the file.
 
 Every Export timeline XML makes a new folder named after the timeline and the time, and everything from that
-export goes inside it: the XML, the clip list and the working files. Every Resolve **Export graded clips** does the
+export goes inside it: the XML, the clip list and the working files. Every Resolve **Export** does the
 same inside the graded folder, so an older export is never overwritten. Graded files are named
 `COLOR_<clip>_v01`; the version goes up each time the same clip is exported again. Import in Premiere uses, for each
 clip, its newest graded file from any of those folders, so re-exporting only a few clips works.

@@ -5,7 +5,7 @@ Orbit: a Premiere Pro panel and a Resolve Studio panel for a color-grading round
 ## How it works now (main)
 - Only the picture goes to Resolve. Audio stays in Premiere.
 - Premiere exports a flat XML: every clip on V1 with a gap between, no audio, no effects, 100% speed, exactly the source range the clip uses. Speed, reverse and disabled state go in `orbit_clips.json`.
-- Resolve: Import XML, Relayer (every clip flat on V1 with a gap), grade, Export graded clips (picture only, one file per clip, timeline frame rate, each file checked for frame count and rate).
+- Resolve: Import XML, Relayer (every clip flat on V1 with a gap), grade, Export Timeline / Export Selected Clips (In-Out range) with STOP and Open Folder (picture only, one file per clip, timeline frame rate, each file checked for frame count and rate).
 - Premiere: Import builds `NEST_<clip>` nests. Original picture off, original audio on, graded picture above it. ffmpeg bakes speed and reverse into the graded file.
 - No buffers, handles or reversed frames.
 
@@ -34,3 +34,5 @@ Orbit: a Premiere Pro panel and a Resolve Studio panel for a color-grading round
 - 2026-12-20: simplified to picture-only with no handles. Removed Copy grades (it could overwrite grades). Removed the recovery branch.
 - 2026-12-20: flat relayer, one clip per nest, full error context in both panels.
 - Earlier: Orbit rename, per-project folders, theme colors, expanded export menu, two-planet logo.
+
+- Frame rate: Auto always renders at the timeline rate. A saved "Match source" setting falls back to Auto. A render whose frame count or rate is wrong is deleted and stops the export.

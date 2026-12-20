@@ -1,7 +1,7 @@
 """Orbit - DaVinci Resolve Studio panel (Relayer + per-clip export).
 Run from Workspace > Scripts > Utility > Orbit.
 """
-import datetime, json, os, re, time
+import collections, datetime, json, os, re, threading, time
 from xml.etree import ElementTree
 
 HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"), "orbit")
@@ -16,7 +16,7 @@ EXPORT_DEFAULTS = {"resolution": "Match source", "customSize": "", "frameRate": 
 VIDEO_OPTIONS = [  # (key, label, choices or None for a text box, hint)
     ("resolution", "Resolution", ["Match source", "Match timeline", "Custom"], ""),
     ("customSize", "Custom size", None, "width x height, such as 3840x2160. Used when Resolution is Custom."),
-    ("frameRate", "Frame rate", ["Auto", "Match source", "Custom"], "Auto renders at the timeline rate, so every frame lines up with Premiere. Other choices change the frame count."),
+    ("frameRate", "Frame rate", ["Auto", "Custom"], "Auto renders at the timeline rate, so every frame lines up with Premiere. Custom changes the frame count."),
     ("customRate", "Custom frame rate", None, "such as 23.976 or 24. Used when Frame rate is Custom."),
     ("quality", "Quality", ["Auto", "Least", "Low", "Medium", "High", "Best", "Bitrate"], "Auto follows the preset."),
     ("bitrate", "Bitrate (kbps)", None, "Used when Quality is Bitrate. H.264 and H.265 only."),
@@ -45,6 +45,8 @@ def load_config():
     keep = DEFAULTS if current else ("gap", "template", "preset", "theme")
     cfg = dict(DEFAULTS, **{k: saved[k] for k in keep if k in saved})
     cfg["export"] = dict(EXPORT_DEFAULTS, **{k: v for k, v in (saved.get("export") or {}).items() if k in EXPORT_DEFAULTS})
+    if cfg["export"]["frameRate"] not in ("Auto", "Custom"):
+        cfg["export"]["frameRate"] = "Auto"   # "Match source" rendered 29.97 clips at 29.97 and broke the frame counts
     return cfg
 
 
@@ -204,8 +206,25 @@ STATE = {}
 STEP_LOG = {"log": None, "last": ""}
 
 
+CANCEL = threading.Event()   # set by the STOP button
+
+
+class Stopped(Exception):
+    """The STOP button was pressed."""
+
+
+class BadRender(RuntimeError):
+    """A finished file does not match its clip. Rendering more would only make more bad files."""
+
+
+def check_cancel():
+    if CANCEL.is_set():
+        raise Stopped("Stopped with the STOP button.")
+
+
 def step(**now):
     """Remember what Orbit is doing, so a stop can say where it was. Each new step is also written to the log."""
+    check_cancel()
     STATE.update(now)
     text = now.get("step")
     if text and STEP_LOG["log"] and text != STEP_LOG["last"]:
@@ -608,10 +627,6 @@ def export_options(opts, mpi, tl, size, picture):
         # Never leave it to Resolve: it keeps whatever rate the Deliver page used last (often the
         # source's 29.97), which resamples a 23.976 timeline and breaks the frame counts.
         picture["FrameRate"] = timeline_rate(tl)
-    elif o["frameRate"] == "Match source":
-        rate = str(mpi.GetClipProperty("FPS") or "").strip()
-        if rate:
-            picture["FrameRate"] = number(rate, "The source frame rate")
     elif o["frameRate"] == "Custom":
         picture["FrameRate"] = number(o["customRate"], "Custom frame rate")
     if "FrameRate" in picture and o["frameRate"] != "Auto":
@@ -672,7 +687,20 @@ def apply_settings(project, tl, needed, size, video, name, log, chosen=(), refus
             log("Note: %s - Resolve refused %s=%s and used its own setting." % (name, key, value))
 
 
-def export_clips(resolve, cfg, log):
+def marked_range(tl):
+    """The timeline's In to Out points as absolute frames."""
+    marks = (tl.GetMarkInOut() or {}).get("video") or {}
+    if "in" not in marks or "out" not in marks:
+        raise RuntimeError("Press I and O on the timeline to mark the clips to export, then press Export Selected Clips again. "
+                           "Every clip touching the marked range is exported.")
+    first, last = int(marks["in"]), int(marks["out"])
+    start = int(tl.GetStartFrame())
+    if first < start:   # Resolve reports marks from the timeline start; render settings use absolute frames
+        first, last = first + start, last + start
+    return first, last
+
+
+def export_clips(resolve, cfg, log, selected=False):
     step(action="Export", step="reading the relayered timeline", clip="", file="", frames="", preset="", detail="")
     project = resolve.GetProjectManager().GetCurrentProject()
     tl = project.GetCurrentTimeline()
@@ -699,6 +727,12 @@ def export_clips(resolve, cfg, log):
     if not jobs:
         raise RuntimeError("No relayered clips found. Run Relayer first.")
     jobs.sort(key=lambda j: (int(j[1].GetStart()), j[0]))  # in the order they play
+    if selected:
+        first, last = marked_range(tl)
+        jobs = [j for j in jobs if int(j[1].GetStart()) <= last and int(j[1].GetEnd()) > first]
+        if not jobs:
+            raise RuntimeError("No clips touch the marked range (frames %d-%d)." % (first, last))
+        log("Selected clips: the %d clips touching the marked frames %d-%d." % (len(jobs), first, last))
     total = len(jobs)
     # Each render covers exactly one clip's frames. Two clips on one track must never share a frame,
     # or a render would hold part of its neighbour.
@@ -787,7 +821,11 @@ def export_clips(resolve, cfg, log):
                 step(step="rendering")
                 log("[%d/%d] Rendering %s ..." % (n, total, name))
                 while project.IsRenderingInProgress():
+                    if CANCEL.is_set():
+                        project.StopRendering()
+                        check_cancel()
                     time.sleep(0.5)
+                check_cancel()
                 status = project.GetRenderJobStatus(job) or {}
                 if status.get("JobStatus") != "Complete":
                     raise RuntimeError("Render failed for %s: %s" % (name, status.get("Error", status.get("JobStatus"))))
@@ -800,9 +838,9 @@ def export_clips(resolve, cfg, log):
                 added = show_in_media_pool(project, [target], {base(name + "." + ext): note} if note else {}, log)
                 problems = check_render(added[0], end - start, timeline_rate(tl)) if added else []
                 if problems and not (chosen & {"FrameRate"}):
-                    suspect.append(clip["label"])
-                    log("CHECK RENDER [%d/%d]: %s %s. Frames %d-%d of the timeline, file %s." % (
-                        n, total, name, "; ".join(problems), start, end - 1, target))
+                    raise BadRender("%s %s. Expected the %d frames %d-%d of the timeline at %s fps. The file was deleted and the export stopped, "
+                                    "because every clip after it would come out the same way. Check Settings > Video > Frame rate is Auto." % (
+                                        name, "; ".join(problems), end - start, start, end - 1, timeline_rate(tl)))
                 elif problems:
                     log("Note: %s %s (you chose a different frame rate)." % (name, "; ".join(problems)))
                 sidecar = {"id": info["id"], "version": version, "file": name + "." + ext, "fps": fps,
@@ -818,6 +856,14 @@ def export_clips(resolve, cfg, log):
                     switched.pop().SetClipEnabled(False)
                 rendered.append(os.path.join(folder, name + "." + ext))
                 failed_in_row = 0
+            except Stopped:
+                while switched:
+                    switched.pop().SetClipEnabled(False)
+                if target and os.path.isfile(target):
+                    os.remove(target)  # the render was cut off, so the file is not whole
+                log("STOPPED by you at clip %d of %d (%s). %d clips were exported before that; nothing after it was." % (
+                    n, total, by_id[info["id"]]["label"], done))
+                raise
             except Exception as exc:
                 while switched:
                     switched.pop().SetClipEnabled(False)
@@ -825,10 +871,10 @@ def export_clips(resolve, cfg, log):
                     os.remove(target)  # a half-made render would block the next try
                 label = by_id[info["id"]]["label"]
                 failed.append(label)
-                failed_in_row += 1
+                failed_in_row += 3 if isinstance(exc, BadRender) else 1
                 log("FAILED [%d/%d]: %s\n%s" % (n, total, label, describe(exc, resolve, cfg)))
                 if failed_in_row >= 3:
-                    log("Stopping: three clips in a row failed.")
+                    log("Stopping: %s." % ("a render did not match its clip" if isinstance(exc, BadRender) else "three clips in a row failed"))
                     break
     finally:
         while switched:
@@ -850,7 +896,7 @@ THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Dark red", "#710000"), (
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "resetLog")
+ACTIONS = ("importXml", "relayer", "exportTimeline", "exportSelected", "openFolder", "save", "saveVideo", "resetLog")
 BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
 
 
@@ -930,8 +976,11 @@ def main(resolve, fusion, bmd):
                     text("<b>2. Relayer</b>  Puts every clip on V1 with a gap between them, on a copy of the timeline."),
                     button("relayer", "Relayer"),
                     text("<b>3. Grade</b>  Grade the relayered timeline shot by shot."),
-                    text("<b>4. Export</b>  Renders every clip on its own into a new timestamped folder inside the graded folder."),
-                    button("export", "Export graded clips"),
+                    text("<b>4. Export</b>  Renders each clip on its own into a new timestamped folder inside the graded folder. "
+                         "For Export Selected Clips, press I and O on the timeline first: every clip touching that range is exported."),
+                    ui.HGroup({"Weight": 0, "Spacing": 6}, [button("exportTimeline", "Export Timeline"),
+                                                            button("exportSelected", "Export Selected Clips")]),
+                    ui.HGroup({"Weight": 0, "Spacing": 6}, [button("openFolder", "Open Folder"), button("stop", "STOP")]),
                     # The log lives on this page so it fills all the space under the buttons.
                     ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
                                  "PlaceholderText": "Results and warnings show up here."})]),
@@ -973,12 +1022,30 @@ def main(resolve, fusion, bmd):
     if saved == DEFAULTS["theme"]:
         ui_items["themeLabel"].Text = "Theme color (Default)"
 
-    def log(msg):
-        write_log(msg)
+    main_thread = threading.get_ident()
+    waiting = collections.deque()   # lines from the export thread, shown by the timer on the panel's own thread
+    worker = {"thread": None}
+
+    def running():
+        return bool(worker["thread"] and worker["thread"].is_alive())
+
+    def show(msg):
         ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
         last = str(msg).strip().split("\n")[0]  # the other tabs show the latest message in one line
         for ident in ("statusSettings", "statusVideo"):
             ui_items[ident].Text = last
+
+    def drain(ev=None):
+        while waiting:
+            show(waiting.popleft())
+
+    def log(msg):
+        write_log(msg)   # orbit_log.txt is always current, even if the panel's timer is not
+        if threading.get_ident() == main_thread:
+            drain()
+            show(msg)
+        else:
+            waiting.append(msg)
 
     def gather():
         for k in ("gap", "video", "template", "theme"):
@@ -1005,6 +1072,7 @@ def main(resolve, fusion, bmd):
         win.StyleSheet = style_for(accent)
         for ident in ACTIONS:
             ui_items[ident].StyleSheet = style_for(accent, BUTTON)
+        ui_items["stop"].StyleSheet = style_for("#e5383b", BUTTON)   # always red, whatever the theme
 
     def label_theme(code):
         default = code.lower() == DEFAULTS["theme"]
@@ -1019,6 +1087,9 @@ def main(resolve, fusion, bmd):
 
     def run(fn, name="Save settings"):
         def handler(ev):
+            if running():
+                log("An export is running. Press STOP first.")
+                return
             ui_items["log"].PlainText = ""
             try:
                 gather()
@@ -1065,7 +1136,69 @@ def main(resolve, fusion, bmd):
     win.On.preset.CurrentIndexChanged = preset_changed
     win.On.swatch.CurrentIndexChanged = theme_changed
     win.On.relayer.Clicked = run(relayer, "Relayer")
-    win.On.export.Clicked = run(export_clips, "Export graded clips")
+    def start_export(selected):
+        """The export runs on its own thread so the panel can still hear STOP."""
+        def handler(ev):
+            drain()
+            if running():
+                log("An export is already running. Press STOP first.")
+                return
+            ui_items["log"].PlainText = ""
+            name = "Export selected clips" if selected else "Export graded clips"
+            try:
+                gather()
+            except Exception as exc:
+                log("STOPPED: %s" % describe(exc, resolve, cfg))
+                return
+            CANCEL.clear()
+
+            def work():
+                try:
+                    timed(name, lambda: export_clips(resolve, cfg, log, selected), log)
+                except Stopped:
+                    pass   # export_clips already said where it stopped
+                except Exception as exc:
+                    log("STOPPED: %s" % describe(exc, resolve, cfg))
+                finally:
+                    CANCEL.clear()
+            worker["thread"] = threading.Thread(target=work, daemon=True)
+            worker["thread"].start()
+            try:
+                timer.Start()
+            except Exception:
+                pass
+        return handler
+
+    def stop(ev):
+        drain()
+        if not running():
+            log("Nothing is running.")
+            return
+        CANCEL.set()   # every step checks this before it starts
+        try:
+            resolve.GetProjectManager().GetCurrentProject().StopRendering()   # and the render in progress ends now
+        except Exception:
+            pass
+        log("STOP pressed. Cancelling the render in progress; nothing further will start.")
+
+    win.On.exportTimeline.Clicked = start_export(False)
+    win.On.exportSelected.Clicked = start_export(True)
+    win.On.stop.Clicked = stop
+
+    def open_folder(ev):
+        """Show the latest graded export in File Explorer."""
+        try:
+            last = read_last()
+            target = (nearest_folder(last.get("graded", "")) or nearest_folder(last.get("gradedRoot", ""))
+                      or nearest_folder(ui_items["video"].Text.strip()) or nearest_folder(ui_items["video"].PlaceholderText))
+            if not target:
+                log("No graded folder yet. Export first.")
+                return
+            os.startfile(target) if hasattr(os, "startfile") else None
+            log("Opened %s" % target)
+        except Exception as exc:
+            log("STOPPED: %s" % describe(exc, resolve, cfg))
+    win.On.openFolder.Clicked = open_folder
     win.On.save.Clicked = run(None)
     win.On.clearLog.Clicked = run(clear_log, "Clear log")
 
@@ -1109,6 +1242,13 @@ def main(resolve, fusion, bmd):
             log("STOPPED: %s" % describe(exc, resolve, cfg))
 
     win.On.importXml.Clicked = pick_xml
+    try:   # shows the export's log lines as they happen
+        timer = ui.Timer({"ID": "pump", "Interval": 300})
+        disp.On.Timeout = drain
+    except Exception:
+        class _Idle:
+            def Start(self): pass
+        timer = _Idle()
     apply_theme(cfg["theme"])
     show_defaults()
     write_log("=" * 20 + " Resolve panel opened (Orbit %s) " % VERSION + "=" * 20)
