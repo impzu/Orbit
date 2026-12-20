@@ -171,7 +171,7 @@ mode: the picture should be black.
 | `No clips matched` | Export again from Premiere and import the new XML |
 | `This clip list was made by an older Orbit` | Export the timeline again from Premiere, then Import XML, Relayer and export from Resolve |
 | Errors that say `STOPPED while ...` or `FAILED` | The message names the step, clip, file and settings. Copy all of it into a GitHub issue |
-| The Resolve panel closes by itself | Send `%APPDATA%\Orbit\orbit_log.txt`, which keeps everything the panel logged |
+| A panel closes or Premiere stops responding | Send `%APPDATA%\Orbit\orbit_log.txt`. Both panels add to this one file and never clear it. Each time a panel opens, and each action, gets a marker line (`[Premiere]` or `[Resolve]`) |
 | `CHECK`, `FAILED` or `NOT EXPORTED` in the Resolve log | Check the clips it names. Send the log if it keeps happening |
 | Anything that says `STOPPED` | Copy the message from the log into a GitHub issue |
 

@@ -16,20 +16,26 @@
   FIELDS.forEach(function (k) { $(k).value = cfg[k]; });
   $('reverse').checked = cfg.reverse !== false;
   $('useOriginal').checked = !!cfg.useOriginal;
+  // Everything is also appended to %APPDATA%\Orbit\orbit_log.txt, shared with the Resolve panel. The file is never cleared.
+  // If Premiere stops responding, the panel's own log is gone, but this file is not.
+  function fileLog(s) {
+    try {
+      fs.mkdirSync(PATHS.home, { recursive: true });
+      var d = new Date(), p2 = function (n) { return String(n).padStart(2, '0'); };
+      var stamp = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+      fs.appendFileSync(path.join(PATHS.home, 'orbit_log.txt'), stamp + '  [Premiere]  ' + s + '\n');
+    } catch (e) { /* the on screen log still works */ }
+  }
   function log(s, kind) {
     var line = document.createElement('div');
     line.textContent = s;
     if (kind) line.className = kind;
     $('log').appendChild(line);
-    // Keep a copy on disk. If Premiere stops responding, the panel log is gone, but this file is not.
-    try {
-      fs.mkdirSync(PATHS.home, { recursive: true });
-      var file = path.join(PATHS.home, 'orbit_premiere_log.txt');
-      try { if (fs.statSync(file).size > 3000000) fs.renameSync(file, file + '.old'); } catch (e) { /* no file yet */ }
-      fs.appendFileSync(file, new Date().toISOString().replace('T', ' ').slice(0, 19) + '  ' + s + '\n');
-    } catch (e) { /* the on screen log still works */ }
+    fileLog(s);
     $('log').scrollTop = $('log').scrollHeight;
   }
+  fileLog('==================== Premiere panel opened (Orbit ' + VERSION + ') ====================');
+  window.addEventListener('beforeunload', function () { fileLog('==================== Premiere panel closed ===================='); });
   // Default first, then pink and red around the color wheel to purple.
   var SWATCHES = ['#7b8cff', '#ff6b8a', '#e5383b', '#ff8a5b', '#f2c14e', '#9bd65b', '#3fd0a4', '#4cc2ff', '#c18cff'];
   function rgb(hex) { return [1, 3, 5].map(function (i) { return parseInt(hex.substr(i, 2), 16); }); }
@@ -275,6 +281,7 @@
     $('progress').value = 0;
     var began = Date.now(), name = (label || 'Task');
     var took = function () { var s = (Date.now() - began) / 1000; return s < 90 ? s.toFixed(1) + 's' : Math.floor(s / 60) + 'm ' + Math.round(s % 60) + 's'; };
+    fileLog('-------------------- ' + name + ' --------------------');
     log('Started: ' + name + ' at ' + clock());
     STEP = 'starting';
     var failedRun = false;

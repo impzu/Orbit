@@ -237,6 +237,7 @@ def step(**now):
 def timed(name, action, log):
     """Run an action with Started and Finished (or Stopped) lines and the time it took."""
     began = time.time()
+    write_log("-" * 20 + " " + name + " " + "-" * 20)   # a marker in orbit_log.txt for each action
     STEP_LOG["log"], STEP_LOG["last"] = log, ""
     log("Started: %s at %s" % (name, time.strftime("%H:%M:%S")))
     ok = False
@@ -667,7 +668,7 @@ def write_log(msg):
     try:
         os.makedirs(HOME, exist_ok=True)
         with open(os.path.join(HOME, "orbit_log.txt"), "a", encoding="utf-8") as f:
-            f.write("%s  %s\n" % (datetime.datetime.now().isoformat(" ", "seconds"), msg))
+            f.write("%s  [Resolve]  %s\n" % (datetime.datetime.now().isoformat(" ", "seconds"), msg))
     except OSError:
         pass
 
@@ -1227,8 +1228,10 @@ def main(resolve, fusion, bmd):
     win.On.importXml.Clicked = pick_xml
     apply_theme(cfg["theme"])
     show_defaults()
+    write_log("=" * 20 + " Resolve panel opened (Orbit %s) " % VERSION + "=" * 20)
     win.Show()
     disp.RunLoop()
+    write_log("=" * 20 + " Resolve panel closed " + "=" * 20)
     win.Hide()
 
 
