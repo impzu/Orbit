@@ -713,12 +713,9 @@ def export_clips(resolve, cfg, log, selected=False):
     manifest_path = manifest_path or find_manifest(cfg, tl.GetName())
     manifest = read_manifest(manifest_path)
     by_id = {c["id"]: c for c in manifest["clips"]}
+    mark_range = marked_range(tl) if selected else None   # checked first, so a missing range leaves no empty folder behind
     root = graded_folder(cfg, manifest_path)
-    os.makedirs(root, exist_ok=True)
-    folder = export_folder(root, tl.GetName())   # every export gets its own folder
-    os.makedirs(folder, exist_ok=True)
-    write_last(graded=folder, gradedRoot=root, xml=os.path.dirname(manifest_path))
-    log("Graded folder: %s\nThis export: %s" % (root, folder))
+    folder = export_folder(root, tl.GetName())   # every export gets its own folder, made once the checks pass
     fps = timeline_fps(tl)
 
     videos = list(items(tl, "video"))
@@ -728,7 +725,7 @@ def export_clips(resolve, cfg, log, selected=False):
         raise RuntimeError("No relayered clips found. Run Relayer first.")
     jobs.sort(key=lambda j: (int(j[1].GetStart()), j[0]))  # in the order they play
     if selected:
-        first, last = marked_range(tl)
+        first, last = mark_range
         jobs = [j for j in jobs if int(j[1].GetStart()) <= last and int(j[1].GetEnd()) > first]
         if not jobs:
             raise RuntimeError("No clips touch the marked range (frames %d-%d)." % (first, last))
@@ -758,6 +755,9 @@ def export_clips(resolve, cfg, log, selected=False):
     if unlinked:
         log("No source file in Resolve, so check these renders: %s" % ", ".join(unlinked))
 
+    os.makedirs(folder, exist_ok=True)
+    write_last(graded=folder, gradedRoot=root, xml=os.path.dirname(manifest_path))
+    log("Graded folder: %s\nThis export: %s" % (root, folder))
     counts = {k: tl.GetTrackCount(k) for k in ("video", "audio")}   # restored afterwards
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
@@ -881,6 +881,10 @@ def export_clips(resolve, cfg, log, selected=False):
             switched.pop().SetClipEnabled(False)
         for (kind, i), state in enabled.items():
             tl.SetTrackEnable(kind, i, state)
+        try:
+            os.rmdir(folder)   # only succeeds when nothing was exported into it
+        except OSError:
+            pass
     for what, names in refused.items():
         log("Note: Resolve used its own setting instead of %s for %d clips." % (what, len(names)))
     log("Done. %d clips exported to %s" % (done, folder))

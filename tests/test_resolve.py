@@ -282,9 +282,10 @@ m.set_log_folder(lg+"/gone"); assert m.log_file()==os.path.join(m.HOME,"orbit_lo
 m.set_log_folder(lg); m.reset_log_folder(); assert m.log_file()==os.path.join(m.HOME,"orbit_log.txt") and not os.path.exists(m.LOG_LOCATION); m.reset_log_folder()
 assert [n for n,_ in m.THEMES][1:4]==["Pink","Dark red","Blood red"] and dict(m.THEMES)["Dark red"]=="#710000"
 # Export Selected Clips: only clips touching the marked In to Out range, marks given from the timeline start or absolute
-tl.marks={}; msgs=[]
+tl.marks={}; msgs=[]; _gr=m.graded_folder(cfg,cfg["imports"]["cut"]); _before=len(os.listdir(_gr))
 try: m.export_clips(R(p),cfg,msgs.append,selected=True); assert False
 except RuntimeError as e: assert "Press I and O" in str(e), e
+assert len(os.listdir(_gr))==_before, "a missing In/Out range must not leave an empty export folder"
 for marks in ({"video":{"in":0,"out":10}}, {"video":{"in":86400,"out":86410}}):
     tl.marks=marks; n0=len(p.renders); msgs=[]; m.export_clips(R(p),cfg,msgs.append,selected=True)
     assert len(p.renders)-n0==1 and p.renders[-1][0]["MarkIn"]==86400, (marks, len(p.renders)-n0)
