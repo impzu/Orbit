@@ -21,6 +21,13 @@
     line.textContent = s;
     if (kind) line.className = kind;
     $('log').appendChild(line);
+    // Keep a copy on disk. If Premiere stops responding, the panel log is gone, but this file is not.
+    try {
+      fs.mkdirSync(PATHS.home, { recursive: true });
+      var file = path.join(PATHS.home, 'orbit_premiere_log.txt');
+      try { if (fs.statSync(file).size > 3000000) fs.renameSync(file, file + '.old'); } catch (e) { /* no file yet */ }
+      fs.appendFileSync(file, new Date().toISOString().replace('T', ' ').slice(0, 19) + '  ' + s + '\n');
+    } catch (e) { /* the on screen log still works */ }
     $('log').scrollTop = $('log').scrollHeight;
   }
   // Default first, then pink and red around the color wheel to purple.
@@ -207,16 +214,18 @@
     var list = await host('orbitPrepare', { mode: mode });
     log('Found ' + list.clips.length + ' clips to bring back. Preparing their graded files...');
     var jobs = [], used = {}, half = 0.5 / manifest.fps, buffer = parseFloat(cfg.buffer);
-    list.clips.forEach(function (c) {
+    window.Handles.setNote(function (t) { log(t); });
+    for (var ci = 0; ci < list.clips.length; ci++) {
+      var c = list.clips[ci];
       var cands = manifest.clips.filter(function (m) {
         return m.path === c.path && Math.abs(m.srcIn - c.srcIn) <= half && Math.abs(m.srcOut - c.srcOut) <= half;
       });
       cands.sort(function (a, b) { return (!!used[a.id] - !!used[b.id]) || Math.abs(a.start - c.start) - Math.abs(b.start - c.start); });
-      if (!cands.length) return log('Skipped (not in last export, or retrimmed since): ' + c.name, 'warn');
+      if (!cands.length) { log('Skipped (not in last export, or retrimmed since): ' + c.name, 'warn'); continue; }
       var m = cands[0];
       used[m.id] = true;
       var data = window.Handles.latestGraded(graded, m.id);
-      if (!data) return log('Skipped (no graded file yet): ' + m.label, 'warn');
+      if (!data) { log('Skipped (no graded file yet): ' + m.label, 'warn'); continue; }
       // The speed comes from the clip as it is in Premiere now, so a speed you changed since exporting still applies.
       var speed = c.speed || 1, reversed = !!c.reversed, length = Math.round((c.end - c.start) * manifest.fps);
       if (legacy) {
@@ -228,13 +237,14 @@
       log('Preparing ' + data.file + (Math.abs(speed - 1) > 0.001 || reversed ? ' at ' + Math.round(speed * 1000) / 10 + '%' + (reversed ? ' reversed' : '') : ''));
       var built;
       STEP = 'preparing ' + m.label;
-      try { built = window.Handles.buildPieces(cfg, graded, data, buffer, cfg.reverse !== false, speed, reversed, length); }
+      try { built = await window.Handles.buildPieces(cfg, graded, data, buffer, cfg.reverse !== false, speed, reversed, length); }
       catch (e) {
-        return log('FAILED preparing ' + m.label + ': ' + e.message + '\nGraded file: ' + path.join(graded, data.file) + '\nSpeed ' + Math.round(speed * 100) + '%' + (reversed ? ' reversed' : '') + ', length ' + length + ' frames, buffer ' + buffer + 's, ffmpeg "' + cfg.ffmpeg + '".', 'bad');
+        log('FAILED preparing ' + m.label + ': ' + e.message + '\nGraded file: ' + path.join(graded, data.file) + '\nSpeed ' + Math.round(speed * 100) + '%' + (reversed ? ' reversed' : '') + ', length ' + length + ' frames, buffer ' + buffer + 's, ffmpeg "' + cfg.ffmpeg + '".', 'bad');
+        continue;
       }
       jobs.push({ track: c.track, start: c.start, label: m.label, color: built.color, colorAt: built.colorAt, pieces: built.pieces,
         handleFrames: built.handleFrames, body: built.body, hasAudio: built.hasAudio, useOriginal: !!cfg.useOriginal, disabled: data.disabled || '' });
-    });
+    }
     var done = 0, failed = 0;
     for (var i = 0; i < jobs.length; i++) {
       STEP = 'nesting ' + jobs[i].label;

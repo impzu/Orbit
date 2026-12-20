@@ -1,6 +1,7 @@
 // Checks that the speed bake lands every output frame on the right source frame. Needs ffmpeg and ffprobe on PATH.
 const cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const H = require('../premiere/com.orbit.panel/js/handles.js');
+(async () => {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitbake-'));
 const src = path.join(dir, 'COLOR_test_v01.mov');
 // Frame N has luma N*1.7, so a frame's number can be read back from its brightness.
@@ -17,7 +18,7 @@ const frameOf = y => { let bi = 20, bd = 1e9; for (let f = 20; f < 120; f++) { c
 const data = { file: path.basename(src), fps: 24000 / 1001, headFrames: 30, bodyFrames: 60, tailFrames: 30, handleFrames: 30, totalFrames: 120, hasAudio: true, disabled: '' };
 for (const [speed, reversed] of [[2, false], [0.5, false], [1.25, false], [2, true]]) {
   const length = Math.round(60 / speed);
-  const baked = H.retimeGraded('ffmpeg', src, data, speed, reversed, length);
+  const baked = await H.retimeGraded('ffmpeg', src, data, speed, reversed, length);
   const got = lumas(baked.file, baked.plan.frames).map(frameOf);
   assert.strictEqual(got.length, baked.plan.frames, 'frame count at ' + speed);
   const p = baked.plan;
@@ -46,7 +47,7 @@ const TL = 23.976, SRC = 30000 / 1001, F = 24000 / 1001;
 const data2 = { file: path.basename(src2), fps: TL, headFrames: 24, bodyFrames: 50, tailFrames: 24, handleFrames: 24, totalFrames: 98, hasAudio: true, disabled: '' };
 for (const [speed, reversed] of [[2, false], [0.5, false], [1.6, false], [2, true]]) {
   const length = Math.round(50 / speed);
-  const baked = H.retimeGraded('ffmpeg', src2, data2, speed, reversed, length), p = baked.plan;
+  const baked = await H.retimeGraded('ffmpeg', src2, data2, speed, reversed, length), p = baked.plan;
   const got = lumas(baked.file, p.frames).map(frameOf2);
   assert.strictEqual(got.length, p.frames);
   const head = reversed ? 24 : 24;           // head and tail are both 24 here
@@ -60,7 +61,7 @@ for (const [speed, reversed] of [[2, false], [0.5, false], [1.6, false], [2, tru
 }
 // Reversed handle filler from a 29.97 file: exactly `count` timeline frames, taken from the right place.
 const rev = path.join(dir, 'rev.mov');
-H.makeReverse('ffmpeg', src2, 30, 10, TL, true, rev);
+await H.makeReverse('ffmpeg', src2, 30, 10, TL, true, rev);
 const n = Number(cp.spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', rev], { encoding: 'utf8' }).stdout.trim());
 const rate = cp.spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate', '-of', 'csv=p=0', rev], { encoding: 'utf8' }).stdout.trim();
 assert.strictEqual(n, 10, 'reversed handle frame count'); assert.strictEqual(rate, '24000/1001', 'reversed handle rate ' + rate);
@@ -68,3 +69,5 @@ const rg = lumas(rev, 10).map(frameOf2);
 assert(Math.abs(rg[0] - (39 / F * SRC)) <= 2.5 && Math.abs(rg[9] - (30 / F * SRC)) <= 2.5, 'reversed handle content ' + rg.join(' '));
 console.log('reversed handles from a 29.97 file: ok', rg.join(' '));
 console.log('BAKE OK');
+
+})().catch(e => { console.error(e); process.exit(1); });

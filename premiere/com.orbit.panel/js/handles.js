@@ -14,6 +14,20 @@
     return best;
   }
 
+  var note = function () {};
+  /* Runs ffmpeg without freezing the panel. While it works, `note` is called every 15 seconds. */
+  function run(ffmpeg, args, what) {
+    return new Promise(function (resolve) {
+      var err = '', began = Date.now(), child;
+      try { child = cp.spawn(ffmpeg, args, { windowsHide: true }); }
+      catch (e) { return resolve({ status: -1, stderr: String(e.message || e) }); }
+      child.stderr.on('data', function (d) { err = (err + d).slice(-4000); });
+      var beat = setInterval(function () { note('... still working: ' + what + ' (' + Math.round((Date.now() - began) / 1000) + 's)'); }, 15000);
+      child.on('error', function (e) { clearInterval(beat); resolve({ status: -1, stderr: String(e.message || e) }); });
+      child.on('close', function (code) { clearInterval(beat); resolve({ status: code, stderr: err }); });
+    });
+  }
+
   function probe(ffmpeg, file) {
     // ffmpeg prints stream details on stderr and exits non-zero when given no output.
     return cp.spawnSync(ffmpeg, ['-hide_banner', '-i', file], { encoding: 'utf8' }).stderr || '';
@@ -52,7 +66,7 @@
       video: ['-c:v', 'prores_ks', '-profile:v', alpha ? '4' : '3', '-pix_fmt', alpha ? 'yuva444p10le' : 'yuv422p10le'] };
   }
 
-  function makeReverse(ffmpeg, src, first, count, fps, hasAudio, out) {
+  async function makeReverse(ffmpeg, src, first, count, fps, hasAudio, out) {
     var info = probe(ffmpeg, src), enc = encoding(info);
     // Frame numbers are in timeline frames. The file may run at another rate (29.97 on a 23.976 timeline), so cut by
     // time and conform to the timeline rate afterwards.
@@ -63,7 +77,7 @@
     args.push('-map', '0:v:0', '-vf', vf);
     if (hasAudio) args.push('-map', '1:a:0', '-c:a', 'pcm_f32le', '-t', String(count / fps));
     args = args.concat(enc.video, ['-frames:v', String(count)], enc.tags, [out]);
-    var r = cp.spawnSync(ffmpeg, args, { encoding: 'utf8' });
+    var r = await run(ffmpeg, args, 'making reversed handles ' + path.basename(out));
     if (r.status !== 0) fail('Making reversed handles', r, args);
     return out;
   }
@@ -84,7 +98,7 @@
       handle: Math.round(data.handleFrames / speed) };
   }
 
-  function retimeGraded(ffmpeg, src, data, speed, reversed, length) {
+  async function retimeGraded(ffmpeg, src, data, speed, reversed, length) {
     var plan = retimePlan(data, speed, reversed, length), fps = data.fps;
     if (reversed && data.totalFrames > 900) {
       throw new Error('This clip is reversed and ' + data.totalFrames + ' frames long. Orbit can only reverse up to 900 frames. Set Reverse on its nest by hand.');
@@ -112,7 +126,8 @@
         args.push('-map', '0:a:0', '-af', af, '-c:a', 'pcm_f32le', '-t', String(plan.frames / fps));
       }
       args = args.concat(enc.video, ['-frames:v', String(plan.frames)], enc.tags, [out]);
-      var r = cp.spawnSync(ffmpeg, args, { encoding: 'utf8' });
+      note('Re-encoding ' + path.basename(src) + ' at ' + Math.round(speed * 1000) / 10 + '%' + (reversed ? ' reversed' : '') + ' (' + plan.frames + ' frames). This can take a while on 4K.');
+      var r = await run(ffmpeg, args, 'speed change for ' + path.basename(src));
       if (r.status !== 0) fail('Putting the ' + Math.round(speed * 100) + '% speed' + (reversed ? ' and reverse' : '') + ' back into ' + path.basename(src), r, args);
     }
     return { file: out, plan: plan,
@@ -122,13 +137,13 @@
 
   /* Returns paths and positions (seconds inside the nest) for one graded clip.
      speed and reversed come from the clip in Premiere; length is its length on the timeline, in frames. */
-  function buildPieces(cfg, graded, data, buffer, reverse, speed, reversed, length) {
+  async function buildPieces(cfg, graded, data, buffer, reverse, speed, reversed, length) {
     var fps = data.fps, want = Math.round(buffer * fps), src = path.join(graded, data.file);
     if (data.handleFrames !== want) throw new Error('Buffer mismatch: Resolve used ' + (data.handleFrames / fps).toFixed(2) + 's, Premiere is set to ' + buffer + 's.');
     speed = speed || 1;
     var changed = Math.abs(speed - 1) > 0.001 || !!reversed;
     if (changed) {
-      var baked = retimeGraded(cfg.ffmpeg, src, data, speed, reversed, length);
+      var baked = await retimeGraded(cfg.ffmpeg, src, data, speed, reversed, length);
       src = baked.file;
       data = baked.data;
       want = data.handleFrames;
@@ -137,22 +152,22 @@
     var out = { color: src, colorAt: (want - head) / fps, pieces: [], body: data.bodyFrames / fps, handle: want / fps,
       handleFrames: want, hasAudio: data.hasAudio !== false, speed: speed, retimed: changed };
     var stem = src.replace(/\.[^.]+$/, '');
-    function piece(tag, count, at, atStart) {
+    async function piece(tag, count, at, atStart) {
       if (count <= 0) return;
       if (count > data.totalFrames) throw new Error(data.file + ' is too short to fill the handle by reversing it.');
       var spare = data.totalFrames > count ? 1 : 0;  // skip the boundary frame so it is not shown twice
       var first = atStart ? spare : data.totalFrames - count - spare;
       var file = stem + '_rev' + tag + '.mov';
       var made = fs.existsSync(file) && fs.statSync(file).size > 0 && fs.statSync(file).mtimeMs >= fs.statSync(src).mtimeMs;
-      if (!made) makeReverse(cfg.ffmpeg, src, first, count, fps, data.hasAudio, file);
+      if (!made) await makeReverse(cfg.ffmpeg, src, first, count, fps, data.hasAudio, file);
       out.pieces.push({ path: file, at: at });
     }
     if (reverse === false) return out;  // leave missing handles empty
-    piece('HEAD', want - head, 0, true);
-    piece('TAIL', want - tail, (want + data.bodyFrames + tail) / fps, false);
+    await piece('HEAD', want - head, 0, true);
+    await piece('TAIL', want - tail, (want + data.bodyFrames + tail) / fps, false);
     return out;
   }
-  var api = { latestGraded: latestGraded, makeReverse: makeReverse, buildPieces: buildPieces, retimePlan: retimePlan, retimeGraded: retimeGraded };
+  var api = { latestGraded: latestGraded, makeReverse: makeReverse, buildPieces: buildPieces, retimePlan: retimePlan, retimeGraded: retimeGraded, setNote: function (fn) { note = fn || function () {}; } };
   root.Handles = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : this);
