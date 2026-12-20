@@ -366,9 +366,9 @@ print(bad)
 # unexpected errors in one clip no longer stop the others
 class Boom(Exception): pass
 orig=m.next_version
-def flaky(folder,key):
+def flaky(folder,key,table=None):
     if key=="c1": raise Boom("pretend crash")
-    return orig(folder,key)
+    return orig(folder,key,table)
 m.next_version=flaky; msgs=[]; m.export_clips(R(p),cfg,msgs.append); m.next_version=orig
 assert any("Boom: pretend crash" in x and "at Orbit.py line" in x for x in msgs) and any("Done. 2 clips" in x for x in msgs), msgs
 print("CONTEXT OK")

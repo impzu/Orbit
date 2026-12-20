@@ -360,9 +360,9 @@ def relayer(resolve, cfg, log):
         % (len(matched), tl.GetName(), gap / fps))
 
 
-def next_version(folder, clip_key):
-    """One more than the newest version of this clip anywhere in `folder` or the export folders inside it."""
-    n = 0
+def version_table(folder):
+    """The newest version of every clip anywhere in `folder` or the export folders inside it, read once."""
+    table = {}
     places = [folder] + [os.path.join(folder, e) for e in os.listdir(folder) if os.path.isdir(os.path.join(folder, e))]
     for place in places:
         for f in os.listdir(place):
@@ -372,9 +372,15 @@ def next_version(folder, clip_key):
                         d = json.load(fh)
                 except (OSError, ValueError):
                     continue
-                if d.get("id") == clip_key:
-                    n = max(n, d.get("version", 0))
-    return n + 1
+                if d.get("id") is not None:
+                    table[d["id"]] = max(table.get(d["id"], 0), d.get("version", 0))
+    return table
+
+
+def next_version(folder, clip_key, table=None):
+    """One more than the newest version of this clip. Pass the table to avoid reading every file again for each clip
+    (that took tens of seconds per clip on a big graded folder)."""
+    return (table if table is not None else version_table(folder)).get(clip_key, 0) + 1
 
 
 def export_folder(root, timeline_name, now=None):
@@ -763,6 +769,7 @@ def export_clips(resolve, cfg, log, selected=False):
     counts = {k: tl.GetTrackCount(k) for k in ("video", "audio")}   # restored afterwards
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
+    versions = version_table(root)   # read once; updated as each clip is exported
     done = 0
     rendered, notes, switched, refused, suspect = [], {}, [], {}, []
     failed, failed_in_row = [], 0
@@ -787,7 +794,7 @@ def export_clips(resolve, cfg, log, selected=False):
                 for i in range(1, counts["audio"] + 1):
                     tl.SetTrackEnable("audio", i, False)
                 step(step="choosing the file name")
-                version = next_version(root, info["id"])
+                version = next_version(root, info["id"], versions)
                 name = file_name(cfg["template"], clip["label"], version, manifest.get("timeline", ""))
                 if os.path.exists(os.path.join(folder, name + "." + ext)):
                     raise RuntimeError("%s.%s already exists. Keep {name} and {version} in the naming template." % (name, ext))
@@ -845,6 +852,7 @@ def export_clips(resolve, cfg, log, selected=False):
                                         name, "; ".join(problems), end - start, start, end - 1, timeline_rate(tl)))
                 elif problems:
                     log("Note: %s %s (you chose a different frame rate)." % (name, "; ".join(problems)))
+                versions[info["id"]] = version
                 sidecar = {"id": info["id"], "version": version, "file": name + "." + ext, "fps": fps,
                            "totalFrames": end - start, "source": clip["path"],
                            "sourceStartFrame": it.GetSourceStartFrame(), "sourceEndFrame": it.GetSourceEndFrame(),
@@ -1035,10 +1043,10 @@ def main(resolve, fusion, bmd):
     def running():
         return bool(worker["thread"] and worker["thread"].is_alive())
 
-    def show(msg):
+    def show(msg, latest=None):
         box = ui_items["log"]
         try:
-            box.Append(str(msg))   # adds at the end, keeps a selection, and follows the newest line
+            box.Append(str(msg).rstrip("\n"))   # adds at the end, keeps a selection, and follows the newest line
         except Exception:
             box.PlainText = box.PlainText + msg + "\n"
         for follow in ("MoveCursor", "ScrollToBottom", "EnsureCursorVisible"):   # whichever this Resolve has
@@ -1046,13 +1054,16 @@ def main(resolve, fusion, bmd):
                 getattr(box, follow)("End") if follow == "MoveCursor" else getattr(box, follow)()
             except Exception:
                 pass
-        last = str(msg).strip().split("\n")[0]  # the other tabs show the latest message in one line
+        last = str(latest if latest is not None else msg).strip().split("\n")[0]  # the other tabs show the latest message in one line
         for ident in ("statusSettings", "statusVideo"):
             ui_items[ident].Text = last
 
     def drain(ev=None):
+        batch = []
         while waiting:
-            show(waiting.popleft())
+            batch.append(waiting.popleft())
+        if batch:
+            show("\n".join(batch), batch[-1])   # one screen update for every line waiting, not one each
 
     def log(msg):
         write_log(msg)   # orbit_log.txt is always current, even if the panel's timer is not
