@@ -284,7 +284,7 @@ assert [n for n,_ in m.THEMES][1:4]==["Pink","Dark red","Blood red"] and dict(m.
 # Export Selected Clips: only clips touching the marked In to Out range, marks given from the timeline start or absolute
 tl.marks={}; msgs=[]; _gr=m.graded_folder(cfg,cfg["imports"]["cut"]); _before=len(os.listdir(_gr))
 try: m.export_clips(R(p),cfg,msgs.append,selected=True); assert False
-except RuntimeError as e: assert "Press I and O" in str(e), e
+except RuntimeError as e: assert "no In/Out range" in str(e) and "Press I and O" in str(e), e
 assert len(os.listdir(_gr))==_before, "a missing In/Out range must not leave an empty export folder"
 for marks in ({"video":{"in":0,"out":10}}, {"video":{"in":86400,"out":86410}}):
     tl.marks=marks; n0=len(p.renders); msgs=[]; m.export_clips(R(p),cfg,msgs.append,selected=True)
@@ -292,6 +292,7 @@ for marks in ({"video":{"in":0,"out":10}}, {"video":{"in":86400,"out":86410}}):
     assert any("Selected clips: the 1 clips" in x for x in msgs), msgs
 tl.marks={"video":{"in":v[0].start-86400+40,"out":v[1].start-86400+5}}; n0=len(p.renders); m.export_clips(R(p),cfg,[].append,selected=True)
 assert len(p.renders)-n0==2, "a range crossing two clips exports both"
+tl.marks={"audio":{"in":0,"out":10}}; n0=len(p.renders); m.export_clips(R(p),cfg,[].append,selected=True); assert len(p.renders)-n0==1, "audio-only marks count too"
 tl.marks={"video":{"in":9000,"out":9010}}
 try: m.export_clips(R(p),cfg,[].append,selected=True); assert False
 except RuntimeError as e: assert "No clips touch" in str(e), e

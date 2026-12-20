@@ -689,10 +689,12 @@ def apply_settings(project, tl, needed, size, video, name, log, chosen=(), refus
 
 def marked_range(tl):
     """The timeline's In to Out points as absolute frames."""
-    marks = (tl.GetMarkInOut() or {}).get("video") or {}
-    if "in" not in marks or "out" not in marks:
-        raise RuntimeError("Press I and O on the timeline to mark the clips to export, then press Export Selected Clips again. "
-                           "Every clip touching the marked range is exported.")
+    raw = tl.GetMarkInOut() or {}
+    marks = next((raw[k] for k in ("video", "audio", "all") if isinstance(raw.get(k), dict)
+                  and "in" in raw[k] and "out" in raw[k]), None)
+    if marks is None:
+        raise RuntimeError("Resolve reports no In/Out range on this timeline (it returned %r). Press I and O on the timeline, "
+                           "then press Export Selected Clips again. Every clip touching the marked range is exported." % (raw,))
     first, last = int(marks["in"]), int(marks["out"])
     start = int(tl.GetStartFrame())
     if first < start:   # Resolve reports marks from the timeline start; render settings use absolute frames
