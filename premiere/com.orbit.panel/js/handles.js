@@ -26,6 +26,11 @@
     return String(fps);
   }
 
+  function exactNumber(fps) {
+    var m = /^(\d+)\/(\d+)$/.exec(exactRate(fps));
+    return m ? Number(m[1]) / Number(m[2]) : fps;
+  }
+
   function fail(what, r, args) {
     var text = (r.stderr || (r.error && r.error.message) || '').trim().split('\n').slice(-8).join('\n');
     throw new Error(what + ' failed (ffmpeg exit ' + r.status + ').\nCommand: ffmpeg ' + args.join(' ') + '\n' + text);
@@ -49,7 +54,10 @@
 
   function makeReverse(ffmpeg, src, first, count, fps, hasAudio, out) {
     var info = probe(ffmpeg, src), enc = encoding(info);
-    var vf = 'trim=start_frame=' + first + ':end_frame=' + (first + count) + ',reverse,setpts=PTS-STARTPTS';
+    // Frame numbers are in timeline frames. The file may run at another rate (29.97 on a 23.976 timeline), so cut by
+    // time and conform to the timeline rate afterwards.
+    var F = exactNumber(fps), t0 = (first / F).toFixed(6), t1 = ((first + count) / F).toFixed(6);
+    var vf = 'setpts=PTS-STARTPTS,trim=start=' + t0 + ':end=' + t1 + ',setpts=PTS-STARTPTS,reverse,setpts=PTS-STARTPTS,fps=fps=' + exactRate(fps) + ':round=near';
     var args = ['-y', '-v', 'error', '-i', src];
     if (hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=' + enc.rate + ':cl=stereo');
     args.push('-map', '0:v:0', '-vf', vf);
@@ -85,15 +93,14 @@
     var out = src.replace(/\.[^.]+$/, '') + tag + '.mov';
     var cached = fs.existsSync(out) && fs.statSync(out).size > 0 && fs.statSync(out).mtimeMs >= fs.statSync(src).mtimeMs;
     var info = probe(ffmpeg, src), enc = encoding(info);
-    var seen = info.match(/(\d+(?:\.\d+)?) fps/);
-    if (seen && Math.abs(Number(seen[1]) - fps) > 0.01 * fps && Math.abs(Number(seen[1]) - fps) > 0.02) {
-      throw new Error(path.basename(src) + ' runs at ' + seen[1] + ' fps but the timeline runs at ' + fps.toFixed(3) + ' fps, so its speed cannot be put back exactly. Export that clip again with Frame rate set to Auto.');
-    }
     if (!cached) {
       // Output slot j shows the frame that lands within half a frame of j. The half-frame bias plus round=down makes
       // that window [j-0.5, j+0.5), so a frame that falls exactly on a slot (the clip's first frame) is never lost to
       // a rounding tie. One extra frame of lead-in keeps every time stamp above zero; it is trimmed off again.
-      var pts = '(N/' + speed + '+' + (plan.shift + 1.5001) + ')/(FR*TB)';
+      // Time based, so a file at another frame rate (29.97 on a 23.976 timeline) lines up too. Hsec is how far into
+      // the file the clip's own picture starts. For a file at the timeline rate this is the same as counting frames.
+      var F = exactNumber(fps), Hsec = (plan.head / F).toFixed(9), lead = ((plan.before + 1.5001) / F).toFixed(9);
+      var pts = '((N/FR-' + Hsec + ')/' + speed + '+' + lead + ')/TB';
       var vf = (reversed ? 'reverse,' : '') + 'setpts=' + pts + ',fps=fps=' + exactRate(fps) + ':round=down:start_time=0,trim=start_frame=1,setpts=PTS-STARTPTS';
       var args = ['-y', '-v', 'error', '-i', src, '-map', '0:v:0', '-vf', vf];
       if (data.hasAudio) {

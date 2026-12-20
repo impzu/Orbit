@@ -158,7 +158,8 @@
     if (offCount) log(offCount + ' of these are disabled. Resolve gets them switched on so you can grade them; they come back disabled.');
     var retimed = res.clips.filter(function (c) { return c.retimed || Math.abs(c.speed - 1) > 0.001 || c.reversed; });
     retimed.forEach(function (c) {
-      var span = (c.srcOut - c.srcIn) / Math.max(c.end - c.start, 1e-6);
+      // Premiere reports in/out points of a sped clip in sped time, so use the real source length from the XML instead.
+      var span = c.length / Math.max((c.end - c.start) * res.fps, 1e-6);
       var varied = Math.abs(span - c.speed) > 0.03 * c.speed;
       log('Speed ' + Math.round(c.speed * 100) + '%' + (c.reversed ? ' reversed' : '') + ': ' + c.label + '. Resolve gets it at 100%; Orbit puts the speed back when you import.' +
         (varied ? ' The speed changes during this clip, so check it by eye after import.' : ''), varied ? 'warn' : '');
@@ -214,7 +215,7 @@
         if (Math.abs(speed - 1) > 0.001 || reversed) log(m.label + ': is at ' + Math.round(speed * 100) + '%' + (reversed ? ' reversed' : '') + '. The graded file is not retimed, so check it by eye.', 'warn');
         speed = 1; reversed = false;
       } else if (Math.abs(speed - m.speed) > 0.001 || reversed !== !!m.reversed) log(m.label + ': speed changed since the export (' + Math.round(m.speed * 100) + '% to ' + Math.round(speed * 100) + '%). Using the new speed.', 'warn');
-      var span = (c.srcOut - c.srcIn) / Math.max(c.end - c.start, 1e-6);
+      var span = m.length ? m.length / Math.max((c.end - c.start) * manifest.fps, 1e-6) : speed;
       if (!legacy && Math.abs(span - speed) > 0.03 * speed) log(m.label + ': the speed changes during this clip. Orbit uses the average, ' + (span * 100).toFixed(1) + '%.', 'warn');
       log('Preparing ' + data.file + (Math.abs(speed - 1) > 0.001 || reversed ? ' at ' + Math.round(speed * 1000) / 10 + '%' + (reversed ? ' reversed' : '') : ''));
       var built;

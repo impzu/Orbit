@@ -286,6 +286,10 @@ function orbitPrune(nest, key, vt, tol, keepAudio) {
   return { video: keepV, audio: keepA, removed: drop.length };
 }
 
+function orbitReadBack(item) {
+  try { return { i: item.getInPoint(4).seconds, o: item.getOutPoint(4).seconds }; } catch (e) { return null; }
+}
+
 function orbitNest(a) {
   return orbitRun(a, function (args) {
     var job = args.job, seq = orbitSeq(args.seqId), warnings = [], step = 'finding the clip';
@@ -340,11 +344,16 @@ function orbitNest(a) {
     for (i = 0; i < kept.audio.length; i++) place(kept.audio[i].clip);
     function extendInner(c) {
       try {
-        var want = B * speed, extra = Math.min(want, reversed ? Infinity : c.inPoint.seconds), tl = extra / speed;
-        if (reversed) { c.outPoint = orbitSecs(c.outPoint.seconds + want); c.inPoint = orbitSecs(Math.max(0, c.inPoint.seconds - want)); }
-        else { c.inPoint = orbitSecs(c.inPoint.seconds - extra); c.outPoint = orbitSecs(c.outPoint.seconds + want); }
-        c.start = orbitAt(c.start.seconds - tl);
-        c.end = orbitAt(c.end.seconds + B);
+        // Work out every new value first. Changing a clip's in point moves its start, so reading them afterwards
+        // would stretch the clip twice.
+        var want = B * speed, inP = c.inPoint.seconds, outP = c.outPoint.seconds;
+        var headSrc = reversed ? want : Math.min(want, inP), tlHead = headSrc / speed;
+        var newStart = c.start.seconds - tlHead, newEnd = c.end.seconds + B;
+        var newIn = reversed ? Math.max(0, inP - want) : inP - headSrc, newOut = outP + want;
+        c.inPoint = orbitSecs(newIn);
+        c.start = orbitAt(newStart);
+        c.outPoint = orbitSecs(newOut);
+        c.end = orbitAt(newEnd);
       } catch (e) { warnings.push('the original inside the nest was not extended'); }
     }
     extendInner(kept.video.c);
@@ -386,10 +395,22 @@ function orbitNest(a) {
 
     step = 'putting the nest on the timeline';
     var length = end - start;
-    nestItem.setInPoint(orbitSnap(B), 4);
-    nestItem.setOutPoint(orbitSnap(B + length), 4);
-    nest.setInPoint(orbitSnap(B));
-    nest.setOutPoint(orbitSnap(B + length));
+    // Show only the body of the nest. Check Premiere really took those points BEFORE placing, because a nest that
+    // comes out too long overwrites the clips after it.
+    var wantIn = orbitSnap(B), wantOut = orbitSnap(B + length), rb = null, tries = [
+      function () { nestItem.setInPoint(wantIn, 4); nestItem.setOutPoint(wantOut, 4); },
+      function () { nestItem.setInPoint(orbitAt(B), 4); nestItem.setOutPoint(orbitAt(B + length), 4); },
+      function () { nestItem.setInPoint(String(Math.round(B / orbitFrame) * orbitFrameTicks), 4); nestItem.setOutPoint(String(Math.round((B + length) / orbitFrame) * orbitFrameTicks), 4); }
+    ];
+    for (i = 0; i < tries.length; i++) {
+      try { tries[i](); } catch (e) { continue; }
+      rb = orbitReadBack(nestItem);
+      if (!rb || (Math.abs(rb.i - wantIn) < tol && Math.abs(rb.o - wantOut) < tol)) break;
+    }
+    try { nest.setInPoint(wantIn); nest.setOutPoint(wantOut); } catch (e) { warnings.push('could not set the nest sequence in/out points'); }
+    if (rb && (Math.abs(rb.i - wantIn) >= tol || Math.abs(rb.o - wantOut) >= tol)) {
+      throw new Error('Premiere ignored the in/out points of the nest. Wanted ' + wantIn.toFixed(3) + 's to ' + wantOut.toFixed(3) + 's, it has ' + rb.i.toFixed(3) + 's to ' + rb.o.toFixed(3) + 's. Nothing was placed on the timeline.');
+    }
     var videoFx = orbitSnapshot(video, warnings);
     var audioFx = audio.length ? orbitSnapshot(audio[0].clip, warnings) : null;
     var aTrack = audio.length ? audio[0].track : -1;
@@ -407,7 +428,12 @@ function orbitNest(a) {
     orbitEach(seq.audioTracks, function (c, t) { if (t === aTrack && Math.abs(c.start.seconds - start) < tol) placedA = c; });
     if (!placedV) throw new Error('Could not place the nest for ' + job.label + '. Use Edit > Undo.');
     if (Math.abs(placedV.end.seconds - end) > tol) {
-      throw new Error('The nest for ' + job.label + ' landed with the wrong length and may have covered the next clip. Use Edit > Undo.');
+      var got = placedV.end.seconds;
+      try { placedV.end = orbitAt(end); if (placedA) placedA.end = orbitAt(end); } catch (e) {}
+      if (Math.abs(placedV.end.seconds - end) > tol) {
+        throw new Error('The nest for ' + job.label + ' landed with the wrong length (ends at ' + got.toFixed(3) + 's, should end at ' + end.toFixed(3) + 's) and may have covered the next clip. Use Edit > Undo.');
+      }
+      warnings.push('the nest was placed ' + (got > end ? 'longer' : 'shorter') + ' than the clip and was trimmed to fit. Check the clip after it');
     }
     step = 'copying effects';
     var mapTime = function (k) { return B + (k - origIn) / speed; };

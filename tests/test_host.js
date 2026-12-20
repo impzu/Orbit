@@ -5,9 +5,9 @@ function param(n,v,keys){return {displayName:n,v,keys:keys||[],isTimeVarying(){r
 const list=a=>{const o={get numItems(){return a.length}};return new Proxy(o,{get:(t,k)=>k in t?t[k]:a[k]})};
 const comps=(c)=>list(c); 
 function motion(scale){return {displayName:'Motion',properties:list([param('Scale',scale)])}}
-let seqs=[], placedLog=[], NODE=0;
+let seqs=[], placedLog=[], NODE=0, IGNORE=false;
 function item(path,name){return {name,path,label:3,getMediaPath(){return this.path},getColorLabel(){return this.label},setColorLabel(l){this.label=l},moveBin(b){b.kids.push(this)},refreshMedia(){},
-  getProjectColumnsMetadata(){return '<VideoInfo>3840 x 2160 (1.0)</VideoInfo>'},setInPoint(s){this.i=s},setOutPoint(s){this.o=s},clearInPoint(){this.i=undefined},clearOutPoint(){this.o=undefined},isSequence(){return !!this.seq},isMulticamClip(){return false}}}
+  getProjectColumnsMetadata(){return '<VideoInfo>3840 x 2160 (1.0)</VideoInfo>'},setInPoint(s){this.i=typeof s==='object'?s.seconds:Number(s)},setOutPoint(s){this.o=typeof s==='object'?s.seconds:Number(s)},getInPoint(){return {seconds:this.i}},getOutPoint(){return {seconds:IGNORE?this.o+50:this.o}},clearInPoint(){this.i=undefined},clearOutPoint(){this.o=undefined},isSequence(){return !!this.seq},isMulticamClip(){return false}}}
 function clip(tracks,t,pi,start,end,inp,scale){const c={nodeId:'n'+(++NODE),getLinkedItems(){return list([])},name:pi.name,projectItem:pi,start:T(start),end:T(end),inPoint:T(inp),outPoint:T(inp+end-start),disabled:false,sel:false,
   components:comps([motion(scale||100)]),isSelected(){return this.sel},setSelected(v){this.sel=v},isAdjustmentLayer(){return false},getSpeed(){return 1},isSpeedReversed(){return 0},
   move(d){this.start=T(this.start.seconds+d.seconds);this.end=T(this.end.seconds+d.seconds)},remove(){const a=tracks[t].arr;a.splice(a.indexOf(this),1)}};tracks[t].arr.push(c);return c}
@@ -69,4 +69,12 @@ assert.deepStrictEqual(copy.v.a[0].arr.map(c=>!!c.disabled),[false,true,false,fa
 // A second import starts from the first copy and bumps the version.
 call('orbitPrepare',{mode:'timeline'}); assert(seqs.some(s=>s.name==='cut_COLOR_v2'),'v2 '+seqs.map(s=>s.name));
 assert(!seqs.some(s=>/_COLOR_v1_COLOR/.test(s.name)),'no stacking');
+// If Premiere ignored the in/out points, Orbit must stop before placing anything.
+const list3=call('orbitPrepare',{mode:'timeline'}); const c3=list3.clips[0]; IGNORE=true;
+const ids=q=>q.v.a.concat(q.a.a).map(t=>t.arr.map(c=>c.nodeId).join(',')).join('|'); const snapshot=ids(seqs.find(s=>s.sequenceID===list3.seqId));
+const bad=JSON.parse(decodeURIComponent(ctx.orbitNest(encodeURIComponent(JSON.stringify({seqId:list3.seqId,bin:'NESTS',job:{track:c3.track,start:c3.start,label:'x',color:'/g/x.mov',colorAt:0,pieces:[],handleFrames:24,hasAudio:true,disabled:''}})))));
+IGNORE=false;
+assert(/ignored the in\/out/.test(bad.error||''),'preflight message: '+JSON.stringify(bad));
+assert(/Step: putting the nest on the timeline/.test(bad.error),'error names the step');
+const v3=seqs.find(s=>s.sequenceID===list3.seqId); assert.strictEqual(ids(v3),snapshot,'nothing on the timeline changed');
 console.log('HOST OK (mock)');
