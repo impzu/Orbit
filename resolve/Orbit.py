@@ -8,6 +8,7 @@ HOME = os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser
 PROJECTS = os.path.join(HOME, "projects")
 CONFIG = os.path.join(HOME, "orbit_resolve.json")
 MARK = "orbit:"  # prefix of the marker data that identifies a relayered clip
+VERSION = "0.4"
 # Every choice here starts on "Auto", which keeps what Orbit did before these options existed.
 EXPORT_DEFAULTS = {"resolution": "Match source", "customSize": "", "frameRate": "Auto", "customRate": "",
                    "quality": "Auto", "bitrate": "", "profile": "Auto", "multipass": False, "network": False,
@@ -33,7 +34,7 @@ AUDIO_OPTIONS = [
     ("bitDepth", "Bit depth", ["Auto", "16", "24", "32"], "Auto is 32-bit float, and 24-bit if Resolve refuses it."),
     ("sampleRate", "Sample rate (Hz)", ["Match source", "44100", "48000", "96000"], ""),
 ]
-DEFAULTS = {"version": 2, "buffer": "1.0", "video": "", "imports": {}, "export": dict(EXPORT_DEFAULTS),
+DEFAULTS = {"version": 2, "buffer": "1.0", "gap": "1.0", "video": "", "imports": {}, "export": dict(EXPORT_DEFAULTS),
             "template": "COLOR_{name}_v{version}", "preset": "Original", "theme": "#7b8cff"}
 RAW = ("braw", "r3d", "ari", "arx", "crm", "nev")
 STILLS = ("png", "jpg", "jpeg", "gif", "tif", "tiff", "psd", "bmp", "webp", "heic")
@@ -48,7 +49,7 @@ def load_config():
         return dict(DEFAULTS)
     # Folder choices from before settings were versioned are reset to the defaults.
     current = saved.get("version") == DEFAULTS["version"]
-    keep = DEFAULTS if current else ("buffer", "template", "preset", "theme")
+    keep = DEFAULTS if current else ("buffer", "gap", "template", "preset", "theme")
     cfg = dict(DEFAULTS, **{k: saved[k] for k in keep if k in saved})
     cfg["export"] = dict(EXPORT_DEFAULTS, **(saved.get("export") or {}))
     return cfg
@@ -170,50 +171,30 @@ def clip_id(item):
     return None
 
 
-def match_clip(manifest, item, start_frame, track, fps, used):
+def match_clip(manifest, item, origin, used):
+    """The manifest clip that this item is: same source, and at the place Premiere's XML put it."""
     name = item_key(item)
-    t = (item.GetStart() - start_frame) / fps
+    pos = int(item.GetStart()) - origin
     best = None
     for c in manifest["clips"]:
         wanted = c["name"].lower() if c.get("compound") else base(c["path"])
-        if c["id"] in used or wanted != name or abs(c["start"] - t) > 1.5 / fps:
+        if c["id"] in used or wanted != name or abs(c["flatStart"] - pos) > 1:
             continue
-        if best is None or abs(c["track"] - track) < abs(best["track"] - track):
+        if best is None or abs(c["flatStart"] - pos) < abs(best["flatStart"] - pos):
             best = c
     return best
 
 
-def plan_layout(clips, tracks, next_new):
-    """Pick a track for every clip so that nothing overlaps once handles are added.
+def flat_layout(clips, origin, gap):
+    """Put every clip end to end on one track, with `gap` frames between them.
 
-    clips: [(key, own_track, start, end)], end exclusive and handles included. tracks: track numbers
-    this kind of clip may use. A clip stays on its own track if it fits, else takes the nearest
-    track with room (above first), else a new track numbered from next_new.
-    Returns ({key: track}, [new track numbers])."""
-    busy = {t: [] for t in tracks}
-    placed, waiting, added = {}, [], []
-
-    def free(t, start, end):
-        return all(end <= a or start >= b for a, b in busy[t])
-
-    def put(key, t, start, end):
-        placed[key] = t
-        busy[t].append((start, end))
-
-    for key, own, start, end in sorted(clips, key=lambda c: (c[1], c[2], c[3])):
-        if free(own, start, end):
-            put(key, own, start, end)
-        else:
-            waiting.append((key, own, start, end))
-    for key, own, start, end in sorted(waiting, key=lambda c: (c[2], c[1])):
-        near = sorted(busy, key=lambda t: (abs(t - own), t < own))
-        choice = next((t for t in near if free(t, start, end)), None)
-        if choice is None:
-            choice = next_new + len(added)
-            added.append(choice)
-            busy[choice] = []
-        put(key, choice, start, end)
-    return placed, added
+    clips: [(key, head, body, tail)] in play order, in frames. Head and tail are the handles the clip really
+    gets. Returns {key: frame where the clip's own picture starts}, so its head begins right after the gap."""
+    cursor, out = origin, {}
+    for key, head, body, tail in clips:
+        out[key] = cursor + head
+        cursor += head + body + tail + gap
+    return out
 
 
 def extend(item, side, frames):
@@ -234,11 +215,52 @@ def extend(item, side, frames):
     return gained
 
 
+STATE = {}
+
+
+def step(**now):
+    """Remember what Orbit is doing, so a stop can say where it was."""
+    STATE.update(now)
+
+
+def describe(exc, resolve=None, cfg=None):
+    """Everything needed to understand a stop without asking: the step, the clip, the settings and where in the
+    code it happened."""
+    import traceback
+    lines = ["%s: %s" % (type(exc).__name__, exc)]
+    for key in ("action", "step", "timeline", "clip", "file", "frames", "preset", "detail"):
+        if STATE.get(key) not in (None, ""):
+            lines.append("  %s: %s" % (key, STATE[key]))
+    if cfg:
+        lines.append("  settings: buffer %ss, gap %ss, preset %s, video folder %s"
+                     % (cfg.get("buffer"), cfg.get("gap"), cfg.get("preset"), cfg.get("video") or "(default)"))
+    try:
+        lines.append("  Resolve %s, Orbit %s" % (resolve.GetVersionString(), VERSION))
+    except Exception:
+        lines.append("  Orbit %s" % VERSION)
+    tail = traceback.extract_tb(exc.__traceback__)[-3:] if exc.__traceback__ else []
+    for frame in tail:
+        lines.append("  at %s line %d, %s" % (os.path.basename(frame.filename), frame.lineno, frame.name))
+    return "\n".join(lines)
+
+
+def remove_empty_tracks(tl):
+    """Drop tracks with nothing on them, keeping at least one of each kind, so the timeline ends up flat."""
+    removed = 0
+    for kind in ("video", "audio"):
+        for t in range(tl.GetTrackCount(kind), 0, -1):
+            if tl.GetTrackCount(kind) > 1 and not (tl.GetItemListInTrack(kind, t) or []):
+                removed += bool(tl.DeleteTrack(kind, t))
+    return removed
+
+
 def relayer(resolve, cfg, log):
+    step(action="Relayer", step="checking the timeline", clip="", file="", frames="", preset="", detail="")
     project = resolve.GetProjectManager().GetCurrentProject()
     source = project.GetCurrentTimeline()
     if not source:
         raise RuntimeError("Open the imported timeline first.")
+    step(timeline=source.GetName())
     for method in ("SetPosition", "SetLeftOffset", "SetRightOffset"):
         probe = next((it for _, it in items(source, "video")), None)
         if probe is None or not callable(getattr(probe, method, None)):
@@ -249,32 +271,44 @@ def relayer(resolve, cfg, log):
     manifest_path = find_manifest(cfg, source.GetName())
     manifest = read_manifest(manifest_path)
     log("Using %s" % manifest_path)
+    if any("flatStart" not in c for c in manifest["clips"]):
+        raise RuntimeError("This clip list was made by an older Orbit. Export from Premiere again, then Import XML.")
     fps = timeline_fps(source)
     h = int(round(float(cfg["buffer"]) * fps))
+    gap = int(round(float(cfg.get("gap", "1.0")) * fps))
+    step(step="copying the timeline")
     tl = source.DuplicateTimeline("%s_relayered_%s" % (source.GetName(), datetime.datetime.now().strftime("%H%M%S")))
     if not tl or not project.SetCurrentTimeline(tl):
         raise RuntimeError("Could not duplicate the timeline.")
     origin = tl.GetStartFrame()
 
+    step(step="matching clips to the Premiere export")
     videos = list(items(tl, "video"))
     audios = list(items(tl, "audio"))
     matched, used, unmatched = [], set(), []
     for track, it in videos:
-        c = match_clip(manifest, it, origin, track, fps, used)
-        if item_key(it).startswith("orbit_black"):
-            t = (it.GetStart() - origin) / fps
-            if any(b["disabled"] and abs(b["startFrame"] / fps - t) <= 1.5 / fps and b["track"] == track
-                   for b in manifest.get("black", [])):
-                it.SetClipEnabled(False)
-        elif c:
+        c = match_clip(manifest, it, origin, used)
+        if c:
             used.add(c["id"])
             matched.append((it, c))
         else:
-            unmatched.append(it.GetName())
+            unmatched.append(it)
     if not matched:
-        raise RuntimeError("No clips matched orbit_clips.json. Is this the XML from the latest Premiere export?")
+        raise RuntimeError("No clips matched orbit_clips.json. Is this the XML from the latest Premiere export? "
+                           "The timeline has %d video clips and the clip list has %d." % (len(videos), len(manifest["clips"])))
+    for it, c in matched:
+        it.SetClipEnabled(True)  # everything is switched on in Resolve; the old state travels in the clip list
 
-    partners = pair_audio(videos, audios)
+    partners = pair_audio([(t, it) for t, it in videos if any(it is m for m, _ in matched)], audios)
+    mine = {a.GetUniqueId() for lst in partners.values() for a in lst}
+    stray = unmatched + [a for _, a in audios if a.GetUniqueId() not in mine]
+    if stray:
+        step(step="removing clips that do not belong to a Premiere clip")
+        if not tl.DeleteClips(stray):
+            raise RuntimeError("Resolve could not remove %d clips that are not in the Premiere export (%s)."
+                               % (len(stray), ", ".join(sorted({x.GetName() for x in stray})[:6])))
+        log("Removed %d clips that are not part of the Premiere export (%d video, %d audio)."
+            % (len(stray), len(unmatched), len(stray) - len(unmatched)))
 
     # How far each clip will really grow, limited by the media it has.
     def room(item, head, tail):
@@ -286,78 +320,78 @@ def relayer(resolve, cfg, log):
         for a in partners[it.GetUniqueId()]:
             pads[a.GetUniqueId()] = room(a, head, tail)
 
-    def spans(entries):
-        out = []
-        for n, (track, it) in entries:
-            head, tail = pads.get(it.GetUniqueId(), (0, 0))
-            out.append((n, track, int(it.GetStart()) + h - head, int(it.GetEnd()) + h + tail))
-        return out
+    ordered = sorted(matched, key=lambda m: (m[1]["flatStart"], m[1]["label"]))
+    layout = flat_layout([(c["id"], pads[it.GetUniqueId()][0], int(it.GetDuration()), pads[it.GetUniqueId()][1])
+                          for it, c in ordered], origin, gap)
 
-    # Video can use any video track. Audio only moves between tracks of the same type (mono, stereo).
-    targets = []
-    lanes, added = plan_layout(spans(enumerate(videos)), range(1, tl.GetTrackCount("video") + 1),
-                               tl.GetTrackCount("video") + 1)
-    new_tracks = [("video", None)] * len(added)
-    targets += [(it, track, lanes[n]) for n, (track, it) in enumerate(videos)]
+    # Audio goes on the first track of its own kind (mono or stereo), and on more of them only if a clip has
+    # more than one audio piece (a stereo pair that would not join).
+    track_kind = {t: tl.GetTrackSubType("audio", t) or "stereo" for t in range(1, tl.GetTrackCount("audio") + 1)}
+    wanted = {}
+    for it, c in matched:
+        count = {}
+        for a in partners[it.GetUniqueId()]:
+            kind = track_kind[next(t for t, x in audios if x.GetUniqueId() == a.GetUniqueId())]
+            count[kind] = count.get(kind, 0) + 1
+        for kind, n in count.items():
+            wanted[kind] = max(wanted.get(kind, 0), n)
+    step(step="adding audio tracks")
+    for kind, n in wanted.items():
+        while sum(1 for k in track_kind.values() if k == kind) < n:
+            if not tl.AddTrack("audio", kind):
+                raise RuntimeError("Could not add a %s audio track." % kind)
+            track_kind[tl.GetTrackCount("audio")] = kind
+    lanes = {kind: sorted(t for t, k in track_kind.items() if k == kind) for kind in wanted}
 
-    subtypes = {t: tl.GetTrackSubType("audio", t) or "stereo" for t in range(1, tl.GetTrackCount("audio") + 1)}
-    next_new = len(subtypes) + 1
-    for subtype in sorted({subtypes[t] for t, _ in audios}):
-        group = [(n, entry) for n, entry in enumerate(audios) if subtypes[entry[0]] == subtype]
-        lanes, added = plan_layout(spans(group), [t for t in subtypes if subtypes[t] == subtype], next_new)
-        next_new += len(added)
-        new_tracks += [("audio", subtype)] * len(added)
-        targets += [(it, track, lanes[n]) for n, (track, it) in group]
-
-    for kind, subtype in new_tracks:
-        if not (tl.AddTrack(kind, subtype) if subtype else tl.AddTrack(kind)):
-            raise RuntimeError("Could not add a %s track." % kind)
-    log("Added %d video and %d audio tracks." % (sum(k == "video" for k, _ in new_tracks),
-                                                 sum(k == "audio" for k, _ in new_tracks)))
+    targets = []   # (item, track, start frame)
+    audio_track = {a.GetUniqueId(): t for t, a in audios}
+    for it, c in matched:
+        targets.append((it, 1, layout[c["id"]]))
+        taken = {}
+        for a in sorted(partners[it.GetUniqueId()], key=lambda x: audio_track[x.GetUniqueId()]):
+            kind = track_kind[audio_track[a.GetUniqueId()]]
+            n = taken[kind] = taken.get(kind, -1) + 1
+            targets.append((a, lanes[kind][n], layout[c["id"]]))
 
     def move(item, track, start):
         if not item.SetPosition({"trackIndex": track, "startFrame": float(start)}, False):
-            raise RuntimeError("Resolve could not move '%s'. Delete the _relayered timeline and retry." % item.GetName())
+            raise RuntimeError("Resolve could not move '%s' to track %d, frame %d." % (item.GetName(), track, start))
 
     # Two passes, so a clip never lands on one that has not moved yet: first park every clip
-    # end to end past the end of the timeline, then bring each one back to its place.
-    starts = [int(it.GetStart()) for it, _, _ in targets]
-    park = max(int(it.GetEnd()) for it, _, _ in targets) + 2 * h
-    for it, track, _ in targets:
-        move(it, track, park)
+    # end to end past the end of the timeline, then bring each one to its place.
+    step(step="moving clips onto one track")
+    park = max(int(it.GetEnd()) for it, _, _ in targets) + 2 * h + gap
+    home = {it.GetUniqueId(): (audio_track.get(it.GetUniqueId()) or next(t for t, v in videos if v is it)) for it, _, _ in targets}
+    for it, _, _ in targets:
+        move(it, home[it.GetUniqueId()], park)
         park += int(it.GetDuration()) + 1
-    for (it, _, lane), start in zip(targets, starts):
-        move(it, lane, start + h)  # everything shifts right so the first clip has room
+    for it, track, start in targets:
+        step(clip=it.GetName(), frames="%d on track %d" % (start, track))
+        move(it, track, start)
 
-    short, switched_off = [], []
-    for it, c in matched:
+    short = []
+    for it, c in ordered:
+        step(step="extending into the handles", clip=c["label"])
         head, tail = extend(it, "left", h), extend(it, "right", h)
         audio = partners[it.GetUniqueId()]
         for a in audio:
+            a.SetClipEnabled(True)
             extend(a, "left", head)
             extend(a, "right", tail)
         data = {"id": c["id"], "head": head, "tail": tail, "handle": h, "audio": [a.GetUniqueId() for a in audio], "manifest": manifest_path}
-        off = c.get("disabled", "")
-        if "V" in off:
-            it.SetClipEnabled(False)
-        if "A" in off:
-            for a in audio:
-                a.SetClipEnabled(False)
-        if off:
-            switched_off.append("%s (%s)" % (c["label"], off))
         it.AddMarker(float(it.GetLeftOffset() + head), "Blue", "orbit", c["label"], 1.0, MARK + json.dumps(data))
         if head < h or tail < h:
             short.append("%s: missing %d head / %d tail frames" % (c["label"], h - head, h - tail))
-        if abs(c.get("speed", 1) - 1) > 0.001 or c.get("reversed"):
-            log("CHECK SPEED BY EYE: %s should be at %d%%%s" % (c["label"], round(c["speed"] * 100),
-                                                                " reversed" if c.get("reversed") else ""))
-    if switched_off:
-        log("Disabled, but grade them anyway: %s" % ", ".join(switched_off))
-    for s in short:
-        log("Premiere will fill with reversed frames - " + s)
-    for name in unmatched:
-        log("Not in the Premiere export, left unextended: " + name)
-    log("Relayered %d clips into '%s'. Grade this timeline." % (len(matched), tl.GetName()))
+    step(step="tidying tracks", clip="")
+    remove_empty_tracks(tl)
+    off = [c for _, c in ordered if c.get("disabled")]
+    if off:
+        log("Switched on here so you can grade them, and switched back off in Premiere: %s"
+            % ", ".join("%s (%s)" % (c["label"], c["disabled"]) for c in off))
+    for line in short:
+        log("Premiere will fill with reversed frames - " + line)
+    log("Relayered %d clips onto V1 and A1 in '%s', %.1fs apart. Grade this timeline."
+        % (len(matched), tl.GetName(), gap / fps))
 
 
 def next_version(folder, clip_key):
@@ -520,8 +554,20 @@ def merge_stereo(project, tl, text, log):
         log("CHECK AUDIO: could not rejoin, so these are still on two mono tracks: %s" % ", ".join(sorted(set(kept))))
 
 
+def duplicate_audio(tl):
+    """Names of sources whose identical audio sits on the timeline more than once."""
+    seen, twins = {}, set()
+    for t, a in items(tl, "audio"):
+        key = (media_path(a), int(a.GetStart()), int(a.GetDuration()), int(a.GetLeftOffset()), tl.GetTrackSubType("audio", t))
+        if key in seen:
+            twins.add(base(key[0]) or a.GetName())
+        seen[key] = True
+    return sorted(twins)
+
+
 def import_xml(resolve, cfg, log, path):
     """Create a timeline from Premiere's XML and remember which clip list belongs to it."""
+    step(action="Import XML", step="reading the XML", file=path, clip="", frames="", preset="", detail="")
     if not path.lower().endswith(".xml"):
         raise RuntimeError("Pick the .xml file that Premiere exported.")
     project = resolve.GetProjectManager().GetCurrentProject()
@@ -553,10 +599,25 @@ def import_xml(resolve, cfg, log, path):
         raise RuntimeError("Resolve could not import that XML. Check that the footage is where Premiere had it.")
     project.SetCurrentTimeline(timeline)
     log("Created timeline '%s'." % timeline.GetName())
+    step(step="rejoining stereo audio")
     try:
         merge_stereo(project, timeline, text, log)
     except Exception as exc:  # the import itself worked, so say so and carry on
-        log("CHECK AUDIO: could not rejoin the stereo clips (%s)." % exc)
+        log("CHECK AUDIO: could not rejoin the stereo clips.\n" + describe(exc, resolve, cfg))
+    step(step="checking the imported timeline")
+    try:
+        switched = 0
+        for kind in ("video", "audio"):
+            for _, it in items(timeline, kind):
+                if not it.GetClipEnabled():
+                    switched += bool(it.SetClipEnabled(True))
+        if switched:
+            log("Switched on %d clips that arrived off." % switched)
+        twins = duplicate_audio(timeline)
+        if twins:
+            log("CHECK AUDIO: the same audio is on the timeline twice for: %s" % ", ".join(twins))
+    except Exception as exc:
+        log("CHECK: could not check the imported timeline.\n" + describe(exc, resolve, cfg))
 
     manifest = os.path.join(os.path.dirname(path), "orbit_clips.json")
     if not os.path.isfile(manifest):
@@ -565,15 +626,7 @@ def import_xml(resolve, cfg, log, path):
     cfg.setdefault("imports", {})
     cfg["imports"] = dict(cfg["imports"], **{timeline.GetName(): manifest})
     save_config(cfg)
-    retimed = [c["label"] for c in read_manifest(manifest)["clips"]
-               if abs(c.get("speed", 1) - 1) > 0.001 or c.get("reversed")]
-    if retimed:
-        log("SPEED CHANGES ARE MISSING: Resolve's script import does not apply them. Affected clips: %s"
-            % ", ".join(retimed))
-        log("Before Relayer, delete this timeline and try File > Import > Timeline with the same XML, "
-            "or set those speeds by hand.")
-    else:
-        log("Next: press Relayer.")
+    log("Next: press Relayer.")
 
 
 def write_log(msg):
@@ -686,7 +739,7 @@ def export_options(opts, mpi, tl, size, sound, picture, has_audio):
     return size, sound, picture, export_audio, chosen
 
 
-def apply_settings(project, tl, needed, size, audio, video, name, log, chosen=()):
+def apply_settings(project, tl, needed, size, audio, video, name, log, chosen=(), refused=None):
     """Set the render settings in groups, so one refused value does not lose the whole clip.
 
     Resolve only answers True or False, so grouping is also how we learn which value it refused."""
@@ -719,14 +772,19 @@ def apply_settings(project, tl, needed, size, audio, video, name, log, chosen=()
     for key, value in video.items():
         if put({key: value}) or (key == "VideoQuality" and key not in chosen and value != "Best" and put({key: "Best"})):
             continue
-        log("Note: %s - Resolve refused %s=%s and used its own setting." % (name, key, value))
+        if refused is not None:
+            refused.setdefault("%s=%s" % (key, value), []).append(name)
+        else:
+            log("Note: %s - Resolve refused %s=%s and used its own setting." % (name, key, value))
 
 
 def export_clips(resolve, cfg, log):
+    step(action="Export", step="reading the relayered timeline", clip="", file="", frames="", preset="", detail="")
     project = resolve.GetProjectManager().GetCurrentProject()
     tl = project.GetCurrentTimeline()
     if not tl:
         raise RuntimeError("Open the relayered timeline first.")
+    step(timeline=tl.GetName())
     # Each relayered clip remembers which clip list it came from.
     marks = [clip_id(it) for _, it in items(tl, "video")]
     manifest_path = next((m["manifest"] for m in marks if m and os.path.isfile(m.get("manifest", ""))), None)
@@ -744,6 +802,8 @@ def export_clips(resolve, cfg, log):
     jobs = [j for j in jobs if j[2] and j[2]["id"] in by_id]
     if not jobs:
         raise RuntimeError("No relayered clips found. Run Relayer first.")
+    jobs.sort(key=lambda j: (int(j[1].GetStart()), j[0]))  # in the order they play
+    total = len(jobs)
     # Check every clip can be encoded before rendering any of them.
     presets = [effective_preset(cfg["preset"], source_of(it)) for _, it, _ in jobs]
     formats = [pick_format(project, p, source_of(it)) for p, (_, it, _) in zip(presets, jobs)]
@@ -762,14 +822,17 @@ def export_clips(resolve, cfg, log):
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
     done = 0
-    rendered, notes, switched = [], {}, []
+    rendered, notes, switched, refused = [], {}, [], {}
     failed, failed_in_row = [], 0
     try:
-        for (track, it, info), (fmt, codec, ext), preset in zip(jobs, formats, presets):
+        for n, ((track, it, info), (fmt, codec, ext), preset) in enumerate(zip(jobs, formats, presets), 1):
             target = None
             try:
                 clip = by_id[info["id"]]
                 start, end = int(it.GetStart()), int(it.GetEnd())
+                step(action="Export", step="starting", clip=clip["label"], file=media_path(it) or "(nest or multicam)",
+                     frames="timeline %d-%d, source %s-%s" % (start, end, it.GetSourceStartFrame(), it.GetSourceEndFrame()),
+                     preset="%s (%s / %s)" % (preset, fmt, codec), detail="")
                 mine = [(t, a) for t, a in audios if a.GetUniqueId() in info.get("audio", [])]
                 audio_tracks = {t for t, a in mine}
                 # Disabled clips are switched on just for their own render.
@@ -781,12 +844,14 @@ def export_clips(resolve, cfg, log):
                     tl.SetTrackEnable("video", i, i == track)
                 for i in range(1, counts["audio"] + 1):
                     tl.SetTrackEnable("audio", i, i in audio_tracks)
+                step(step="choosing the file name")
                 version = next_version(folder, info["id"])
                 name = file_name(cfg["template"], clip["label"], version, manifest.get("timeline", ""))
                 if os.path.exists(os.path.join(folder, name + "." + ext)):
                     raise RuntimeError("%s.%s already exists. Keep {name} and {version} in the naming template." % (name, ext))
 
                 mpi = source_of(it)
+                step(step="setting the render format", detail="file name %s.%s in %s" % (name, ext, folder))
                 if not project.SetCurrentRenderFormatAndCodec(fmt, codec):
                     raise RuntimeError("Resolve rejected format %s / %s." % (fmt, codec))
                 target = os.path.join(folder, name + "." + ext)
@@ -812,11 +877,15 @@ def export_clips(resolve, cfg, log):
                     cfg.get("export"), mpi, tl, size, sound, picture, bool(audio_tracks))
                 needed["ExportAudio"] = with_audio
                 alpha = bool(picture.get("ExportAlpha"))
-                apply_settings(project, tl, needed, size, sound, picture, name, log, chosen)
+                step(step="applying render settings", detail="range %d-%d, size %s, audio tracks %s, settings %s" % (
+                    start, end - 1, size, sorted(audio_tracks), json.dumps(dict(needed, **picture), default=str)))
+                apply_settings(project, tl, needed, size, sound, picture, name, log, chosen, refused)
+                step(step="adding the render job")
                 job = project.AddRenderJob()
                 if not job or not project.StartRendering([job], False):
                     raise RuntimeError("Could not start the render for %s." % name)
-                log("Rendering %s ..." % name)
+                step(step="rendering")
+                log("[%d/%d] Rendering %s ..." % (n, total, name))
                 while project.IsRenderingInProgress():
                     time.sleep(0.5)
                 status = project.GetRenderJobStatus(job) or {}
@@ -840,7 +909,7 @@ def export_clips(resolve, cfg, log):
                     switched.pop().SetClipEnabled(False)
                 rendered.append(os.path.join(folder, name + "." + ext))
                 failed_in_row = 0
-            except RuntimeError as exc:
+            except Exception as exc:
                 while switched:
                     switched.pop().SetClipEnabled(False)
                 if target and os.path.isfile(target):
@@ -848,7 +917,7 @@ def export_clips(resolve, cfg, log):
                 label = by_id[info["id"]]["label"]
                 failed.append(label)
                 failed_in_row += 1
-                log("FAILED: %s - %s" % (label, exc))
+                log("FAILED [%d/%d]: %s\n%s" % (n, total, label, describe(exc, resolve, cfg)))
                 if failed_in_row >= 3:
                     log("Stopping: three clips in a row failed.")
                     break
@@ -857,6 +926,8 @@ def export_clips(resolve, cfg, log):
             switched.pop().SetClipEnabled(False)
         for (kind, i), state in enabled.items():
             tl.SetTrackEnable(kind, i, state)
+    for what, names in refused.items():
+        log("Note: Resolve used its own setting instead of %s for %d clips." % (what, len(names)))
     if rendered:
         show_in_media_pool(project, rendered, notes, log)
     log("Done. %d clips exported to %s" % (done, folder))
@@ -945,7 +1016,7 @@ def main(resolve, fusion, bmd):
                     text(banner_text(), Alignment={"AlignHCenter": True}),
                     text("<b>1. Import</b>  Pick the XML that Premiere exported. Creates the timeline."),
                     button("importXml", "Import XML"),
-                    text("<b>2. Relayer</b>  Adds handles on a copy of the timeline."),
+                    text("<b>2. Relayer</b>  Puts every clip on V1 and A1 with its handles and a gap, on a copy of the timeline."),
                     button("relayer", "Relayer"),
                     text("<b>3. Grade</b>  Grade the relayered timeline shot by shot."),
                     text("<b>4. Export</b>  Renders every clip on its own into the GRADED folder."),
@@ -955,6 +1026,8 @@ def main(resolve, fusion, bmd):
                                  "PlaceholderText": "Results and warnings show up here."})]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Buffer (seconds)", field("buffer")),
+                    row("Gap between clips", field("gap")),
+                    text("<small>Seconds of empty space between clips on the relayered timeline. Handles are not counted in it.</small>"),
                     row("Video folder", field("video"), button("browseVideo", "Browse")),
                     row("File name", field("template")),
                     text("You can use {name} {version} {timeline} {date}"),
@@ -1000,7 +1073,7 @@ def main(resolve, fusion, bmd):
             ui_items[ident].Text = last
 
     def gather():
-        for k in ("buffer", "video", "template", "theme"):
+        for k in ("buffer", "gap", "video", "template", "theme"):
             cfg[k] = ui_items[k].Text.strip()
         cfg["preset"] = ui_items["preset"].CurrentText or cfg["preset"]
         for key, label, kind, hint in VIDEO_OPTIONS + AUDIO_OPTIONS:
@@ -1011,10 +1084,12 @@ def main(resolve, fusion, bmd):
                 cfg["export"][key] = widget.CurrentText or EXPORT_DEFAULTS[key]
             else:
                 cfg["export"][key] = widget.Text.strip()
-        try:
-            float(cfg["buffer"])
-        except ValueError:
-            raise RuntimeError("Buffer must be a number of seconds.")
+        for key, label in (("buffer", "Buffer"), ("gap", "Gap between clips")):
+            try:
+                if float(cfg[key]) < 0:
+                    raise ValueError
+            except ValueError:
+                raise RuntimeError("%s must be a number of seconds, such as 1.0. You typed '%s'." % (label, cfg[key]))
         save_config(cfg)
         apply_theme(cfg["theme"])
         ui_items["themeLabel"].Text = "Theme color (Default)" if cfg["theme"].lower() == DEFAULTS["theme"] else "Theme color"
@@ -1042,7 +1117,7 @@ def main(resolve, fusion, bmd):
                 gather()
                 fn(resolve, cfg, log) if fn else log("Settings saved.")
             except Exception as exc:
-                log("STOPPED: %s" % exc)
+                log("STOPPED: %s" % describe(exc, resolve, cfg))
         return handler
 
     def browse(key):
@@ -1113,7 +1188,7 @@ def main(resolve, fusion, bmd):
                 import_xml(resolve, cfg, log, str(chosen))
                 show_defaults()
         except Exception as exc:
-            log("STOPPED: %s" % exc)
+            log("STOPPED: %s" % describe(exc, resolve, cfg))
 
     win.On.importXml.Clicked = pick_xml
     apply_theme(cfg["theme"])
