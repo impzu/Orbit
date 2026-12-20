@@ -323,6 +323,10 @@ function orbitNest(a) {
     var fps = orbitFps(seq), tol = 0.5 / fps, vt = job.track - 1, video = null, i;
     orbitEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - job.start) < tol) video = c; });
     if (!video) throw new Error('Cannot find ' + job.label + ' on video track ' + job.track + ' at ' + job.start + 's.');
+    if (orbitCompound(video.projectItem)) {
+      orbitTrace(job.label + ': this is a nested sequence, skipping it');
+      return { skipped: true, warnings: [], audio: 'linked' };
+    }
     var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, origOut = video.outPoint.seconds;
     orbitTrace(job.label + ': looking up speed, label and audio');
     var key = orbitKey(video.projectItem), speed = video.getSpeed() || 1, reversed = !!video.isSpeedReversed();

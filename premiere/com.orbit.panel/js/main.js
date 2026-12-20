@@ -255,6 +255,10 @@
       log('Nesting ' + (i + 1) + '/' + jobs.length + ': ' + jobs[i].label + ' ...');
       try {
         var r = await host('orbitNest', { job: jobs[i], seqId: list.seqId });
+        if (r.skipped) {
+          log('Skipped ' + jobs[i].label + ': it is a nested sequence, which Orbit leaves as it is.', 'warn');
+          continue;
+        }
         r.warnings.forEach(function (w) { log(jobs[i].label + ': ' + w, 'warn'); });
         if (r.audio !== 'linked') log(jobs[i].label + ': audio ' + r.audio + '.', 'warn');
         done++;
