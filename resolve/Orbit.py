@@ -917,6 +917,9 @@ def main(resolve, fusion, bmd):
     def field(key):
         return ui.LineEdit({"ID": key, "Text": str(cfg[key])})
 
+    def status(ident):
+        return ui.Label({"ID": ident, "Text": "", "Weight": 0, "WordWrap": True})
+
     def button(ident, label):
         return ui.Button({"ID": ident, "Text": label, "Weight": 0})
 
@@ -937,7 +940,7 @@ def main(resolve, fusion, bmd):
                           "StyleSheet": style_for(cfg["theme"])},
         ui.VGroup({"Spacing": 10}, [
             ui.TabBar({"ID": "tabs", "Weight": 0}),
-            ui.Stack({"ID": "stack", "Weight": 0}, [
+            ui.Stack({"ID": "stack", "Weight": 1}, [
                 ui.VGroup({"Spacing": 6}, [
                     text(banner_text(), Alignment={"AlignHCenter": True}),
                     text("<b>1. Import</b>  Pick the XML that Premiere exported. Creates the timeline."),
@@ -946,7 +949,10 @@ def main(resolve, fusion, bmd):
                     button("relayer", "Relayer"),
                     text("<b>3. Grade</b>  Grade the relayered timeline shot by shot."),
                     text("<b>4. Export</b>  Renders every clip on its own into the GRADED folder."),
-                    button("export", "Export graded clips")]),
+                    button("export", "Export graded clips"),
+                    # The log lives on this page so it fills all the space under the buttons.
+                    ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
+                                 "PlaceholderText": "Results and warnings show up here."})]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Buffer (seconds)", field("buffer")),
                     row("Video folder", field("video"), button("browseVideo", "Browse")),
@@ -954,16 +960,16 @@ def main(resolve, fusion, bmd):
                     text("You can use {name} {version} {timeline} {date}"),
                     ui.HGroup({"Weight": 0}, [ui.Label({"ID": "themeLabel", "Text": "Theme color", "MinimumSize": [150, 0], "Weight": 0}),
                                                ui.ComboBox({"ID": "swatch"}), field("theme")]),
-                    button("save", "Save settings")]),
+                    button("save", "Save settings"), status("statusSettings"), ui.VGap(0, 1)]),
                 ui.VGroup({"Spacing": 6}, [
                     row("Export preset", ui.ComboBox({"ID": "preset"})),
                     text("", ID="note")] + option_rows(VIDEO_OPTIONS) + [
-                    button("saveVideo", "Save settings"), button("resetVideo", "Reset video options")]),
+                    button("saveVideo", "Save settings"), button("resetVideo", "Reset video options"),
+                    status("statusVideo"), ui.VGap(0, 1)]),
                 ui.VGroup({"Spacing": 6}, option_rows(AUDIO_OPTIONS) + [
                     text("Audio is rendered from the same clips Premiere will use, so Orbit exports it with the picture."),
-                    button("saveAudio", "Save settings"), button("resetAudio", "Reset audio options")])]),
-            ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
-                         "PlaceholderText": "Results and warnings show up here."}),
+                    button("saveAudio", "Save settings"), button("resetAudio", "Reset audio options"),
+                    status("statusAudio"), ui.VGap(0, 1)])]),
         ]))
     ui_items = win.GetItems()
     for t in ("Main", "Settings", "Video", "Audio"):
@@ -989,6 +995,9 @@ def main(resolve, fusion, bmd):
     def log(msg):
         write_log(msg)
         ui_items["log"].PlainText = ui_items["log"].PlainText + msg + "\n"
+        last = str(msg).strip().split("\n")[0]  # the other tabs show the latest message in one line
+        for ident in ("statusSettings", "statusVideo", "statusAudio"):
+            ui_items[ident].Text = last
 
     def gather():
         for k in ("buffer", "video", "template", "theme"):
