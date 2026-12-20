@@ -896,7 +896,7 @@ THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Dark red", "#710000"), (
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-ACTIONS = ("importXml", "relayer", "exportTimeline", "exportSelected", "openFolder", "save", "saveVideo", "resetLog")
+ACTIONS = ("importXml", "relayer", "exportTimeline", "exportSelected", "save", "saveVideo", "resetLog")
 BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
 
 
@@ -948,8 +948,8 @@ def main(resolve, fusion, bmd):
     def status(ident):
         return ui.Label({"ID": ident, "Text": "", "Weight": 0, "WordWrap": True})
 
-    def button(ident, label):
-        return ui.Button({"ID": ident, "Text": label, "Weight": 0})
+    def button(ident, label, weight=0):
+        return ui.Button({"ID": ident, "Text": label, "Weight": weight})
 
     def option_rows(options):
         rows = []
@@ -976,11 +976,11 @@ def main(resolve, fusion, bmd):
                     text("<b>2. Relayer</b>  Puts every clip on V1 with a gap between them, on a copy of the timeline."),
                     button("relayer", "Relayer"),
                     text("<b>3. Grade</b>  Grade the relayered timeline shot by shot."),
-                    text("<b>4. Export</b>  Renders each clip on its own into a new timestamped folder inside the graded folder. "
-                         "For Export Selected Clips, press I and O on the timeline first: every clip touching that range is exported."),
-                    ui.HGroup({"Weight": 0, "Spacing": 6}, [button("exportTimeline", "Export Timeline"),
-                                                            button("exportSelected", "Export Selected Clips")]),
-                    ui.HGroup({"Weight": 0, "Spacing": 6}, [button("openFolder", "Open Folder"), button("stop", "STOP")]),
+                    text("<b>4. Export</b>  Renders each clip on its own into a new timestamped folder."),
+                    text("<small>Export Selected Clips: press I and O on the timeline first. Every clip touching that range is exported.</small>"),
+                    ui.HGroup({"Weight": 0, "Spacing": 6}, [button("exportTimeline", "Export Timeline", 1),
+                                                            button("exportSelected", "Export Selected Clips", 1)]),
+                    ui.HGroup({"Weight": 0, "Spacing": 6}, [button("openFolder", "Open Folder", 1), button("stop", "STOP", 1)]),
                     # The log lives on this page so it fills all the space under the buttons.
                     ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
                                  "PlaceholderText": "Results and warnings show up here."})]),
@@ -1072,7 +1072,8 @@ def main(resolve, fusion, bmd):
         win.StyleSheet = style_for(accent)
         for ident in ACTIONS:
             ui_items[ident].StyleSheet = style_for(accent, BUTTON)
-        ui_items["stop"].StyleSheet = style_for("#e5383b", BUTTON)   # always red, whatever the theme
+        ui_items["stop"].StyleSheet = style_for("#c62828", BUTTON)         # always red, whatever the theme
+        ui_items["openFolder"].StyleSheet = style_for("#5a5e69", BUTTON)   # always grey
 
     def label_theme(code):
         default = code.lower() == DEFAULTS["theme"]
