@@ -222,9 +222,32 @@ def extend(item, side, frames):
 STATE = {}
 
 
+STEP_LOG = {"log": None, "last": ""}
+
+
 def step(**now):
-    """Remember what Orbit is doing, so a stop can say where it was."""
+    """Remember what Orbit is doing, so a stop can say where it was. Each new step is also written to the log."""
     STATE.update(now)
+    text = now.get("step")
+    if text and STEP_LOG["log"] and text != STEP_LOG["last"]:
+        STEP_LOG["last"] = text
+        STEP_LOG["log"]("... " + text)
+
+
+def timed(name, action, log):
+    """Run an action with Started and Finished (or Stopped) lines and the time it took."""
+    began = time.time()
+    STEP_LOG["log"], STEP_LOG["last"] = log, ""
+    log("Started: %s at %s" % (name, time.strftime("%H:%M:%S")))
+    ok = False
+    try:
+        action()
+        ok = True
+    finally:
+        took = time.time() - began
+        text = "%.1fs" % took if took < 90 else "%dm %ds" % (took // 60, took % 60)
+        log("%s: %s at %s (took %s)" % ("Finished" if ok else "Stopped", name, time.strftime("%H:%M:%S"), text))
+        STEP_LOG["log"] = None
 
 
 def describe(exc, resolve=None, cfg=None):
@@ -1121,12 +1144,12 @@ def main(resolve, fusion, bmd):
             apply_theme(THEMES[i][1])
         label_theme(ui_items["theme"].Text)
 
-    def run(fn):
+    def run(fn, name="Save settings"):
         def handler(ev):
             ui_items["log"].PlainText = ""
             try:
                 gather()
-                fn(resolve, cfg, log) if fn else log("Settings saved.")
+                timed(name, (lambda: fn(resolve, cfg, log)) if fn else (lambda: log("Settings saved.")), log)
             except Exception as exc:
                 log("STOPPED: %s" % describe(exc, resolve, cfg))
         return handler
@@ -1167,8 +1190,8 @@ def main(resolve, fusion, bmd):
     win.On.tabs.CurrentChanged = switch
     win.On.preset.CurrentIndexChanged = preset_changed
     win.On.swatch.CurrentIndexChanged = theme_changed
-    win.On.relayer.Clicked = run(relayer)
-    win.On.export.Clicked = run(export_clips)
+    win.On.relayer.Clicked = run(relayer, "Relayer")
+    win.On.export.Clicked = run(export_clips, "Export graded clips")
     win.On.save.Clicked = run(None)
     win.On.saveVideo.Clicked = run(None)
     win.On.saveAudio.Clicked = run(None)
@@ -1196,7 +1219,7 @@ def main(resolve, fusion, bmd):
             chosen = fusion.RequestFile(start, "", {"FReqS_Title": "Pick the XML from Premiere",
                                                        "FReqS_Filter": "XML files (*.xml)|*.xml"})
             if chosen:
-                import_xml(resolve, cfg, log, str(chosen))
+                timed("Import XML", lambda: import_xml(resolve, cfg, log, str(chosen)), log)
                 show_defaults()
         except Exception as exc:
             log("STOPPED: %s" % describe(exc, resolve, cfg))

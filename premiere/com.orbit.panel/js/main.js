@@ -9,6 +9,9 @@
   }
   var $ = function (id) { return document.getElementById(id); };
   var STEP = '', VERSION = '0.4';
+  function clock(d) { d = d || new Date(); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return String(n).padStart(2, '0'); }).join(':'); }
+  // Say what Orbit is about to do, and remember it in case it stops there.
+  function stage(text) { STEP = text; log('... ' + text); }
   var FIELDS = ['buffer', 'ffmpeg', 'bin', 'theme'];
   FIELDS.forEach(function (k) { $(k).value = cfg[k]; });
   $('reverse').checked = cfg.reverse !== false;
@@ -107,13 +110,16 @@
   function stem(c) { return c.compound ? c.name.replace(/[<>:"\/\\|?*]/g, '_') : path.parse(c.path).name; }
 
   async function exportXml() {
-    STEP = 'exporting the XML';
+    stage('reading the project folders');
     var dirs = await projectFolders();
     fs.mkdirSync(dirs.xml, { recursive: true });
     fs.mkdirSync(dirs.graded, { recursive: true });
     PATHS.write(dirs.dir, (await host('orbitProject')).name, dirs.xml, dirs.graded);
     var raw = path.join(dirs.xml, '_premiere_raw.xml');
+    stage('reading the timeline from Premiere (this can take a moment on long timelines)');
     var res = await host('orbitExport', { xml: raw });
+    log('Premiere gave ' + res.clips.length + ' video clips from timeline "' + res.timeline + '" at ' + res.fps.toFixed(3) + ' fps.');
+    stage('cleaning the XML: flattening to one track and stripping effects');
     var seen = {}, total = {};
     res.clips.forEach(function (c) { var s = stem(c); total[s] = (total[s] || 0) + 1; });
     var stamp = Date.now().toString(36);
@@ -149,6 +155,7 @@
     });
     var expected = res.clips.length;
     if (kept !== expected) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + expected + '. Nothing was exported.');
+    stage('writing the XML and the clip list');
     fs.writeFileSync(out, xml);
     fs.writeFileSync(path.join(exportDir, 'orbit_clips.json'), JSON.stringify({ version: 3, timeline: res.timeline, fps: res.fps, clips: res.clips, gradedFolder: dirs.graded }, null, 2));
     try { fs.unlinkSync(raw); } catch (e) { /* the raw export is only a working file */ }
@@ -196,8 +203,9 @@
     // Clip lists from before the flat timeline still work for bringing graded clips back; they just carry no speed handling.
     var legacy = (manifest.version || 0) < 3;
     if (legacy) log('This clip list is from an older Orbit, so it is used as it is. Speed changes are NOT put back on graded clips. Check any sped up or slowed clips by eye.', 'warn');
-    STEP = 'reading the timeline';
+    stage(mode === 'selected' ? 'reading the selected clips' : 'copying the timeline and reading its clips');
     var list = await host('orbitPrepare', { mode: mode });
+    log('Found ' + list.clips.length + ' clips to bring back. Preparing their graded files...');
     var jobs = [], used = {}, half = 0.5 / manifest.fps, buffer = parseFloat(cfg.buffer);
     list.clips.forEach(function (c) {
       var cands = manifest.clips.filter(function (m) {
@@ -230,6 +238,7 @@
     var done = 0, failed = 0;
     for (var i = 0; i < jobs.length; i++) {
       STEP = 'nesting ' + jobs[i].label;
+      log('Nesting ' + (i + 1) + '/' + jobs.length + ': ' + jobs[i].label + ' ...');
       try {
         var r = await host('orbitNest', { job: jobs[i], bin: cfg.bin, seqId: list.seqId });
         r.warnings.forEach(function (w) { log(jobs[i].label + ': ' + w, 'warn'); });
@@ -249,36 +258,41 @@
     log('Finished: ' + done + ' of ' + list.clips.length + ' clips.', 'ok');
   }
 
-  function run(task) {
+  function run(task, label) {
     var buttons = document.querySelectorAll('button.run');
     buttons.forEach(function (b) { b.disabled = true; });
     $('log').textContent = '';
     $('progress').value = 0;
+    var began = Date.now(), name = (label || 'Task');
+    var took = function () { var s = (Date.now() - began) / 1000; return s < 90 ? s.toFixed(1) + 's' : Math.floor(s / 60) + 'm ' + Math.round(s % 60) + 's'; };
+    log('Started: ' + name + ' at ' + clock());
     STEP = 'starting';
+    var failedRun = false;
     Promise.resolve().then(save).then(task).catch(function (e) {
+        failedRun = true;
         log('STOPPED while ' + STEP + ': ' + e.message + '\nOrbit ' + VERSION + ', Premiere ' + (window.__adobe_cep__ ? 'CEP' : '?') + ', buffer ' + cfg.buffer + 's, ffmpeg "' + cfg.ffmpeg + '"' +
           (e.stack ? '\n' + String(e.stack).split('\n').slice(0, 4).join('\n') : ''), 'bad');
       })
-      .then(function () { buttons.forEach(function (b) { b.disabled = false; }); });
+      .then(function () { log((failedRun ? 'Stopped: ' : 'Finished: ') + name + ' at ' + clock() + ' (took ' + took() + ')', failedRun ? 'bad' : 'ok'); buttons.forEach(function (b) { b.disabled = false; }); });
   }
-  $('export').onclick = function () { run(exportXml); };
-  $('importTimeline').onclick = function () { run(function () { return importColor('timeline'); }); };
-  $('importSelected').onclick = function () { run(function () { return importColor('selected'); }); };
-  $('save').onclick = function () { run(function () { log('Settings saved.', 'ok'); }); };
+  $('export').onclick = function () { run(exportXml, 'Export timeline XML'); };
+  $('importTimeline').onclick = function () { run(function () { return importColor('timeline'); }, 'Import whole timeline'); };
+  $('importSelected').onclick = function () { run(function () { return importColor('selected'); }, 'Import selected clips'); };
+  $('save').onclick = function () { run(function () { log('Settings saved.', 'ok'); }, 'Save settings'); };
   $('openFolder').onclick = function () {
     run(async function () {
       var dir = (await projectFolders()).xml;
       fs.mkdirSync(dir, { recursive: true });
       var opener = process.platform === 'win32' ? 'explorer' : 'open';
       require('child_process').spawn(opener, [path.normalize(dir)], { detached: true });
-    });
+    }, 'Open folder');
   };
   $('testFfmpeg').onclick = function () {
     run(function () {
       var r = require('child_process').spawnSync(cfg.ffmpeg, ['-version'], { encoding: 'utf8' });
       if (r.status !== 0) throw new Error('ffmpeg not found at "' + cfg.ffmpeg + '". Enter the full path to ffmpeg.');
       log(r.stdout.split('\n')[0], 'ok');
-    });
+    }, 'Test ffmpeg');
   };
   document.querySelectorAll('.browse').forEach(function (b) {
     b.onclick = function () {
