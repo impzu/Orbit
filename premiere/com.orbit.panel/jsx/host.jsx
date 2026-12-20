@@ -67,14 +67,8 @@ function orbitExport(a) {
   return orbitRun(a, function (args) {
     var seq = orbitSeq();
     if (!seq) throw new Error('Open a timeline first.');
-    var clips = [], skipped = [], black = [];
+    var clips = [], skipped = [];
     orbitEach(seq.videoTracks, function (c, t) {
-      // Black video has no file; Orbit makes one for Resolve and Premiere keeps the original.
-      if (!c.isAdjustmentLayer() && c.projectItem && !orbitCompound(c.projectItem) && !c.projectItem.getMediaPath() &&
-          /^black video/i.test(c.projectItem.name)) {
-        black.push({ track: t + 1, start: c.start.seconds, end: c.end.seconds, disabled: c.disabled ? 'V' : '' });
-        return;
-      }
       var why = orbitSkipReason(c);
       if (why) skipped.push(c.name + ' (' + why + ')');
       else clips.push(orbitInfo(seq, c, t));
@@ -83,7 +77,7 @@ function orbitExport(a) {
     clips.sort(function (x, y) { return x.start - y.start || x.track - y.track; });
     seq.exportAsFinalCutProXML(args.xml, 1);
     if (!new File(args.xml).exists) throw new Error('Premiere did not write the XML.');
-    return { timeline: seq.name, fps: orbitFps(seq), clips: clips, skipped: skipped, black: black,
+    return { timeline: seq.name, fps: orbitFps(seq), clips: clips, skipped: skipped,
              width: seq.frameSizeHorizontal, height: seq.frameSizeVertical };
   });
 }

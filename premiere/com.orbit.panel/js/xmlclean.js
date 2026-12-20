@@ -1,10 +1,14 @@
-/* Cleans a Premiere FCP7 XML: cuts, sources and constant speed only. */
+/* Cleans a Premiere FCP7 XML for Resolve.
+   Only the chosen video clips stay. They are laid end to end on video track 1 at their original speed, with no
+   effects and nothing disabled. Each clip's own audio goes with it; audio that belongs to no chosen clip is dropped.
+   Speed, reverse and enabled state are not sent. They live in orbit_clips.json and Premiere puts them back. */
 (function (root) {
   function kids(el, name) { return Array.prototype.filter.call(el.childNodes, function (c) { return c.nodeName === name; }); }
   function kid(el, name) { return kids(el, name)[0]; }
   function num(el, name) { var k = kid(el, name); return k ? Number(k.textContent) : NaN; }
   function set(el, name, v) { var k = kid(el, name); if (k) k.textContent = String(v); }
   function drop(el) { el.parentNode.removeChild(el); }
+  function elements(el) { return Array.prototype.filter.call(el.childNodes, function (c) { return c.nodeType === 1; }); }
 
   // Premiere writes -1 for a clip edge that sits under a transition. Put the edit on the cut.
   function cutPoint(t) {
@@ -15,7 +19,7 @@
     return Math.round((s + e) / 2);
   }
   function squareEdges(track) {
-    var nodes = Array.prototype.filter.call(track.childNodes, function (c) { return c.nodeType === 1; });
+    var nodes = elements(track);
     nodes.forEach(function (c, i) {
       if (c.nodeName !== 'clipitem') return;
       if (num(c, 'start') === -1) {
@@ -36,6 +40,26 @@
   function isRetime(filter) {
     var e = kid(filter, 'effect'), id = e && kid(e, 'effectid');
     return !!id && id.textContent === 'timeremap';
+  }
+  /* The source frames a speed-changed clip really uses. In a retimed clip <in> and <out> are measured after the
+     speed change; the graph that maps one to the other holds the source frames. Null if there is no retime. */
+  function sourceRange(clip) {
+    var f = kids(clip, 'filter').filter(isRetime)[0], effect = f && kid(f, 'effect');
+    if (!effect) return null;
+    var graph = null;
+    kids(effect, 'parameter').forEach(function (p) {
+      var id = kid(p, 'parameterid');
+      if (id && id.textContent === 'graphdict') graph = p;
+    });
+    if (!graph) return { broken: true };
+    var a = null, b = null;
+    kids(graph, 'keyframe').forEach(function (k) {
+      var point = { when: num(k, 'when'), value: num(k, 'value') };
+      if (kid(k, 'speedkfin')) a = point;
+      if (kid(k, 'speedkfout')) b = point;
+    });
+    if (!a || !b || isNaN(a.value) || isNaN(b.value) || a.value === b.value) return { broken: true };
+    return { lo: Math.min(a.value, b.value), hi: Math.max(a.value, b.value) };
   }
 
   function setEnabled(doc, clip, on) {
@@ -69,53 +93,30 @@
     var full = f.childNodes.length ? f : files[f.getAttribute('id')];
     return !!full && !!kid(full, 'pathurl');
   }
-
-  function add(doc, parent, tag, text) {
-    var e = parent.appendChild(doc.createElement(tag));
-    if (text !== undefined) e.textContent = String(text);
-    return e;
+  function fileId(clip) {
+    var f = kid(clip, 'file');
+    return f ? f.getAttribute('id') : null;
   }
-  /* black: {path, name, width, height, frames, clips: [{track, startFrame, endFrame, disabled}]} */
-  function addBlack(doc, seq, black) {
-    var video = kid(kid(seq, 'media'), 'video'), rate = kid(seq, 'rate'), defined = false;
-    black.clips.forEach(function (b, i) {
-      while (kids(video, 'track').length < b.track) add(doc, video, 'track');
-      var track = kids(video, 'track')[b.track - 1], length = b.endFrame - b.startFrame;
-      var clip = doc.createElement('clipitem');
-      clip.setAttribute('id', 'orbit-black-' + (i + 1));
-      add(doc, clip, 'name', black.name);
-      add(doc, clip, 'enabled', (b.disabled || '').indexOf('V') < 0 ? 'TRUE' : 'FALSE');
-      add(doc, clip, 'duration', black.frames);
-      clip.appendChild(rate.cloneNode(true));
-      add(doc, clip, 'start', b.startFrame);
-      add(doc, clip, 'end', b.endFrame);
-      add(doc, clip, 'in', 0);
-      add(doc, clip, 'out', length);
-      var file = add(doc, clip, 'file');
-      file.setAttribute('id', 'orbit-black-file');
-      if (!defined) {
-        defined = true;
-        add(doc, file, 'name', black.name);
-        add(doc, file, 'pathurl', 'file://localhost/' + encodeURI(black.path.replace(/\\/g, '/').replace(/^\//, '')).replace(/#/g, '%23'));
-        file.appendChild(rate.cloneNode(true));
-        add(doc, file, 'duration', black.frames);
-        var size = add(doc, add(doc, add(doc, file, 'media'), 'video'), 'samplecharacteristics');
-        add(doc, size, 'width', black.width);
-        add(doc, size, 'height', black.height);
-      }
-      var later = kids(track, 'clipitem').filter(function (c) { return num(c, 'start') > b.startFrame; })[0];
-      track.insertBefore(clip, later || null);
-    });
+  // Clips go before the track's own <enabled> and <locked> settings.
+  function insertClip(track, clip) {
+    var anchor = elements(track).filter(function (c) { return ['clipitem', 'transitionitem', 'generatoritem'].indexOf(c.nodeName) < 0; })[0];
+    track.insertBefore(clip, anchor || null);
   }
 
-  /* keep: [{track: 1-based video track, startFrame, disabled: ''|'V'|'A'|'A&V'}] */
-  function cleanXml(text, keep, Parser, Serializer, black) {
+  /* keep: [{track: 1-based video track, startFrame, disabled}], one per video clip to send.
+     Each entry is filled in with: flatStart, flatEnd (frames in the new XML), length (frames at original speed),
+     srcIn, srcOut (source frames, only when the clip had a speed change), retimed, retimeUnknown, audioClips.
+     keep.stats gets {audioDropped}. opts: {gap: frames left between clips}. */
+  function cleanXml(text, keep, Parser, Serializer, opts) {
+    opts = opts || {};
+    var gap = opts.gap === undefined ? 0 : opts.gap;
     var doc = new Parser().parseFromString(text, 'text/xml');
     if (doc.getElementsByTagName('parsererror').length) throw new Error('Premiere wrote XML that could not be read.');
     var top = doc.getElementsByTagName('sequence')[0];
     var files = definitions(doc, 'file'), sequences = definitions(doc, 'sequence');
     restore(doc, 'sequence', sequences);
-    var removedIds = {}, audioState = {};
+    var removedIds = {}, chosen = [];   // chosen: [{clip, k, track, start, end, range}] in the top sequence
+
     Array.prototype.slice.call(doc.getElementsByTagName('sequence')).forEach(function (seq) {
       var media = kid(seq, 'media');
       if (!media) return;
@@ -127,38 +128,132 @@
           kids(track, 'generatoritem').forEach(drop);
           kids(track, 'clipitem').forEach(function (c) {
             var wanted = true, match = null;
-            if (kind === 'video' && seq === top) {
+            if (seq === top && kind === 'video') {
               keep.forEach(function (k) {
                 if (k.track === ti + 1 && Math.abs(k.startFrame - num(c, 'start')) <= 1) match = k;
               });
               wanted = !!match;
+            } else if (seq === top) {
+              wanted = true;    // audio is sorted out below, once the chosen video is known
             } else if (kind === 'video') wanted = hasMedia(c, files);  // inside a nest
             if (!wanted) { removedIds[c.getAttribute('id')] = true; drop(c); return; }
-            if (match) {
-              var off = match.disabled || '';
-              setEnabled(doc, c, off.indexOf('V') < 0);
-              kids(c, 'link').forEach(function (l) {
-                var r = kid(l, 'linkclipref');
-                if (r) audioState[r.textContent] = off.indexOf('A') < 0;
-              });
-              audioState[c.getAttribute('id')] = undefined;
+            if (seq === top && kind === 'video') {
+              chosen.push({ clip: c, k: match, track: ti + 1, start: num(c, 'start'), end: num(c, 'end'), range: sourceRange(c) });
             }
-            kids(c, 'filter').forEach(function (f) { if (!isRetime(f)) drop(f); });
+            if (seq !== top) kids(c, 'filter').forEach(function (f) { if (!isRetime(f)) drop(f); });
             kids(c, 'compositemode').forEach(drop);
           });
         });
       });
     });
-    Array.prototype.forEach.call(doc.getElementsByTagName('clipitem'), function (c) {
-      var on = audioState[c.getAttribute('id')];
-      if (on !== undefined) setEnabled(doc, c, on);
+
+    // Lay the chosen clips out end to end, in the order they play, at their original speed.
+    chosen.sort(function (a, b) { return a.start - b.start || a.track - b.track; });
+    var cursor = 0, byId = {};
+    chosen.forEach(function (m) {
+      var r = m.range, length = m.end - m.start;
+      m.length = r && !r.broken ? r.hi - r.lo : length;
+      if (!(m.length > 0)) m.length = length;
+      m.flatStart = cursor;
+      m.flatEnd = cursor + m.length;
+      cursor = m.flatEnd + gap;
+      byId[m.clip.getAttribute('id')] = m;
+    });
+
+    // Audio: a clip's own audio is the same file, linked to it or starting where it starts.
+    var audioDropped = 0, partners = {};
+    var section = function (kind) { var media = kid(top, 'media'); return media && kid(media, kind); };
+    var audioSection = section('audio');
+    kids(audioSection || top, 'track').forEach(function (track) {
+      kids(track, 'clipitem').forEach(function (a) {
+        var owner = null;
+        var fid = fileId(a), start = num(a, 'start');
+        kids(a, 'link').forEach(function (l) {
+          var r = kid(l, 'linkclipref'), m = r && byId[r.textContent];
+          if (!owner && m && fid && fileId(m.clip) === fid) owner = m;
+        });
+        if (!owner) {
+          chosen.forEach(function (m) {
+            if (!owner && fid && fileId(m.clip) === fid && Math.abs(num(m.clip, 'start') - start) <= 1) owner = m;
+          });
+        }
+        if (!owner) { removedIds[a.getAttribute('id')] = true; drop(a); audioDropped++; return; }
+        partners[a.getAttribute('id')] = { m: owner };
+      });
+    });
+    keep.stats = { audioDropped: audioDropped };
+
+    // Video: one track, in the new order. Every other video track goes.
+    var videoSection = section('video'), videoTracks = videoSection ? kids(videoSection, 'track') : [];
+    var first = videoTracks[0];
+    if (!first) throw new Error('The XML has no video track.');
+    chosen.forEach(function (m) {
+      var c = m.clip, r = m.range;
+      m.in = num(c, 'in');
+      m.out = num(c, 'out');
+      if (r && !r.broken) {
+        m.in = r.lo;
+        m.out = r.hi;
+        set(c, 'in', r.lo);
+        set(c, 'out', r.hi);
+        kids(c, 'pproTicksIn').concat(kids(c, 'pproTicksOut')).forEach(drop);
+      }
+      set(c, 'start', m.flatStart);
+      set(c, 'end', m.flatEnd);
+      m.k.flatStart = m.flatStart;
+      m.k.flatEnd = m.flatEnd;
+      m.k.length = m.length;
+      m.k.retimed = !!r;
+      m.k.retimeUnknown = !!(r && r.broken);
+      if (r && !r.broken) { m.k.srcIn = r.lo; m.k.srcOut = r.hi; }
+      m.k.audioClips = 0;
+      kids(c, 'filter').forEach(drop);
+      setEnabled(doc, c, true);
+      if (c.parentNode) drop(c);
+    });
+    videoTracks.slice(1).forEach(drop);
+    chosen.forEach(function (m) { insertClip(first, m.clip); });
+
+    // Audio keeps its own tracks (Premiere writes each stereo track as two mono ones) but is lined up with its picture:
+    // same source frames, same place. Audio that was slipped, trimmed differently or at another speed ends up in sync.
+    kids(audioSection || top, 'track').forEach(function (track) {
+      kids(track, 'clipitem').forEach(function (a) {
+        var m = partners[a.getAttribute('id')].m;
+        set(a, 'in', m.in);
+        set(a, 'out', m.in + m.length);
+        kids(a, 'pproTicksIn').concat(kids(a, 'pproTicksOut')).forEach(drop);
+        set(a, 'start', m.flatStart);
+        set(a, 'end', m.flatEnd);
+        kids(a, 'filter').forEach(drop);
+        setEnabled(doc, a, true);
+        m.k.audioClips++;
+      });
+    });
+    kids(audioSection || top, 'track').forEach(function (track) {
+      if (!kids(track, 'clipitem').length) drop(track);
+    });
+
+    // Links point at clips by id; make their track and clip numbers match the new layout.
+    var where = {};
+    ['video', 'audio'].forEach(function (kind) {
+      var s = section(kind);
+      kids(s || top, 'track').forEach(function (track, ti) {
+        kids(track, 'clipitem').forEach(function (c, ci) { where[c.getAttribute('id')] = { track: ti + 1, index: ci + 1 }; });
+      });
     });
     Array.prototype.slice.call(doc.getElementsByTagName('link')).forEach(function (l) {
-      var r = kid(l, 'linkclipref');
-      if (r && removedIds[r.textContent]) drop(l);
+      var r = kid(l, 'linkclipref'), owner = l.parentNode && l.parentNode.getAttribute && l.parentNode.getAttribute('id');
+      if (!r) return;
+      var spot = where[r.textContent], inTop = !!where[owner];
+      if (removedIds[r.textContent] || (inTop && !spot)) return drop(l);
+      if (inTop && spot) {
+        ['trackindex', 'clipindex'].forEach(function (n) { if (!kid(l, n)) l.appendChild(doc.createElement(n)); });
+        set(l, 'trackindex', spot.track);
+        set(l, 'clipindex', spot.index);
+      }
     });
+    set(top, 'duration', cursor - gap);
     restore(doc, 'file', files);
-    if (black && black.clips.length) addBlack(doc, top, black);
     return new Serializer().serializeToString(doc);
   }
   root.cleanXml = cleanXml;

@@ -123,17 +123,15 @@
       if (res.clips.slice(0, i).some(function (p) { return p.id === c.id; })) c.id += '|' + stamp + i;
     });
     var keep = res.clips.map(function (c) { return { track: c.track, startFrame: Math.round(c.start * res.fps), disabled: c.disabled }; });
-    var black = { clips: res.black.map(function (b) {
-      return { track: b.track, startFrame: Math.round(b.start * res.fps), endFrame: Math.round(b.end * res.fps), disabled: b.disabled };
-    }) };
-    if (black.clips.length) {
-      black.frames = Math.max.apply(null, black.clips.map(function (b) { return b.endFrame - b.startFrame; }));
-      black.width = res.width;
-      black.height = res.height;
-      black.path = window.Handles.makeBlack(cfg.ffmpeg, dirs.xml, res.width, res.height, res.fps, black.frames);
-      black.name = path.basename(black.path);
-    }
-    var xml = window.cleanXml(fs.readFileSync(raw, 'utf8'), keep, DOMParser, XMLSerializer, black);
+    var xml = window.cleanXml(fs.readFileSync(raw, 'utf8'), keep, DOMParser, XMLSerializer, { gap: Math.round(res.fps) });
+    // Where each clip went in the XML, so Resolve can find it again.
+    res.clips.forEach(function (c, i) {
+      c.flatStart = keep[i].flatStart;
+      c.flatEnd = keep[i].flatEnd;
+      c.length = keep[i].length;
+      c.retimed = !!keep[i].retimed;
+      c.audioClips = keep[i].audioClips;
+    });
     var out = path.join(dirs.xml, res.timeline.replace(/[<>:"\/\\|?*]/g, '_') + '_for_resolve.xml');
     var doc = new DOMParser().parseFromString(xml, 'text/xml'), video = doc.getElementsByTagName('video');
     var sequenceVideo = Array.prototype.filter.call(video, function (v) { return v.parentNode.nodeName === 'media' && v.parentNode.parentNode.nodeName === 'sequence'; })[0];
@@ -141,15 +139,24 @@
     Array.prototype.forEach.call(sequenceVideo ? sequenceVideo.childNodes : [], function (track) {
       Array.prototype.forEach.call(track.childNodes, function (c) { if (c.nodeName === 'clipitem') kept++; });
     });
-    var expected = res.clips.length + res.black.length;
+    var expected = res.clips.length;
     if (kept !== expected) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + expected + '. Nothing was exported.');
     fs.writeFileSync(out, xml);
-    fs.writeFileSync(path.join(dirs.xml, 'orbit_clips.json'), JSON.stringify({ timeline: res.timeline, fps: res.fps, clips: res.clips, black: black.clips, gradedFolder: dirs.graded }, null, 2));
+    fs.writeFileSync(path.join(dirs.xml, 'orbit_clips.json'), JSON.stringify({ version: 3, timeline: res.timeline, fps: res.fps, clips: res.clips, gradedFolder: dirs.graded }, null, 2));
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
-    if (res.black.length) log(res.black.length + ' black video clips included.');
     var offCount = res.clips.filter(function (c) { return c.disabled; }).length;
-    if (offCount) log(offCount + ' of these are disabled. Grade them too; they come back disabled.');
-    log('Exported ' + res.clips.length + ' clips.\nImport this into Resolve: ' + out, 'ok');
+    if (offCount) log(offCount + ' of these are disabled. Resolve gets them switched on so you can grade them; they come back disabled.');
+    var retimed = res.clips.filter(function (c) { return c.retimed || Math.abs(c.speed - 1) > 0.001 || c.reversed; });
+    retimed.forEach(function (c) {
+      var span = (c.srcOut - c.srcIn) / Math.max(c.end - c.start, 1e-6);
+      var varied = Math.abs(span - c.speed) > 0.03 * c.speed;
+      log('Speed ' + Math.round(c.speed * 100) + '%' + (c.reversed ? ' reversed' : '') + ': ' + c.label + '. Resolve gets it at 100%; Orbit puts the speed back when you import.' +
+        (varied ? ' The speed changes during this clip, so check it by eye after import.' : ''), varied ? 'warn' : '');
+    });
+    var silent = res.clips.filter(function (c) { return !c.audioClips; }).length;
+    if (silent) log(silent + ' clips have no audio that is linked and in sync. Resolve gets them without sound, and Premiere remakes the audio inside each nest.');
+    if (keep.stats && keep.stats.audioDropped) log(keep.stats.audioDropped + ' audio clips that belong to no video clip (music, effects, loose audio) were left out of the XML.');
+    log('Exported ' + res.clips.length + ' clips, laid end to end on one track.\nImport this into Resolve: ' + out, 'ok');
   }
 
   async function importColor(mode) {
