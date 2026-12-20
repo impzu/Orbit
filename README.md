@@ -1,4 +1,4 @@
-# ALPHA PREVIEW - EXPECT LARGE ERRORS
+# Alpha Preview - Version 0.8
 
 <p align="center"><img src="assets/orbit-logo-title.png" alt="Orbit." width="360"></p>
 
