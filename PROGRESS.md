@@ -62,7 +62,7 @@ Design agreed with the user:
 - Last step: rescan every file for timecode, 23.976 vs 24, and speed errors.
 
 Checklist:
-- [ ] Stage 1: xmlclean.js flat XML + original speed + all enabled; main.js manifest flatStart
-- [ ] Stage 2: Resolve flat Relayer, match by flatStart, gap setting, export order + counter, full-context errors, remove speed/black warnings
-- [ ] Stage 3: Premiere nest (single clip, audio relink/rebuild, original-audio option), speed/reverse bake in handles.js
-- [ ] Stage 4: error context in Premiere, README, tests, rescan, push
+- [x] Stage 1: xmlclean.js flat XML + original speed + all enabled; main.js manifest flatStart (tests/test_xmlclean.py, tests/test_real_xml.py pass). Work is on branch `major-revision`; merge to main only when all stages are done.
+- [x] Stage 2: Resolve flat Relayer, match by flatStart, gap setting, export order + counter, full-context errors, remove speed/black warnings (tests/test_resolve.py passes)
+- [x] Stage 3: Premiere nest keeps only one clip (prune), audio relink/rebuild, original-audio option, speed/reverse bake in handles.js (tests/test_bake.js, tests/test_host.js pass)
+- [x] Stage 4: error context in Premiere, README, tests, rescan (exact NTSC rates in ffmpeg), merged to main

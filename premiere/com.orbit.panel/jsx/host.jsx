@@ -67,14 +67,8 @@ function orbitExport(a) {
   return orbitRun(a, function (args) {
     var seq = orbitSeq();
     if (!seq) throw new Error('Open a timeline first.');
-    var clips = [], skipped = [], black = [];
+    var clips = [], skipped = [];
     orbitEach(seq.videoTracks, function (c, t) {
-      // Black video has no file; Orbit makes one for Resolve and Premiere keeps the original.
-      if (!c.isAdjustmentLayer() && c.projectItem && !orbitCompound(c.projectItem) && !c.projectItem.getMediaPath() &&
-          /^black video/i.test(c.projectItem.name)) {
-        black.push({ track: t + 1, start: c.start.seconds, end: c.end.seconds, disabled: c.disabled ? 'V' : '' });
-        return;
-      }
       var why = orbitSkipReason(c);
       if (why) skipped.push(c.name + ' (' + why + ')');
       else clips.push(orbitInfo(seq, c, t));
@@ -83,7 +77,7 @@ function orbitExport(a) {
     clips.sort(function (x, y) { return x.start - y.start || x.track - y.track; });
     seq.exportAsFinalCutProXML(args.xml, 1);
     if (!new File(args.xml).exists) throw new Error('Premiere did not write the XML.');
-    return { timeline: seq.name, fps: orbitFps(seq), clips: clips, skipped: skipped, black: black,
+    return { timeline: seq.name, fps: orbitFps(seq), clips: clips, skipped: skipped,
              width: seq.frameSizeHorizontal, height: seq.frameSizeVertical };
   });
 }
@@ -252,25 +246,71 @@ function orbitAt(s) {
   return t;
 }
 
+/* Audio that belongs to this video clip: the same file, linked to it or starting where it starts.
+   synced = it plays the same part of the file at the same time as the picture. */
+function orbitAudioFor(seq, video, key, tol) {
+  var found = orbitPartners(seq, key, video.start.seconds, tol), linked = {}, i, k;
+  try {
+    var items = video.getLinkedItems();
+    for (i = 0; i < items.numItems; i++) linked[items[i].nodeId] = true;
+  } catch (e) {}
+  orbitEach(seq.audioTracks, function (c, t) {
+    if (!c.projectItem || !linked[c.nodeId] || orbitKey(c.projectItem) !== key) return;
+    for (k = 0; k < found.length; k++) if (found[k].clip.nodeId === c.nodeId) return;
+    found.push({ clip: c, track: t });
+  });
+  var speed = video.getSpeed() || 1, origIn = video.inPoint.seconds;
+  for (i = 0; i < found.length; i++) {
+    var a = found[i].clip;
+    found[i].synced = Math.abs(a.start.seconds - video.start.seconds) < tol &&
+      Math.abs(a.inPoint.seconds - origIn) < tol * Math.max(1, speed) + 0.0005 &&
+      Math.abs(a.end.seconds - video.end.seconds) < tol * 2;
+  }
+  return found;
+}
+
+/* Inside a new nest keep only this clip: its picture and its audio. Everything else Premiere pulled in from other
+   tracks or neighbours is removed. Returns what is left. */
+function orbitPrune(nest, key, vt, tol, keepAudio) {
+  var drop = [], keepV = null, keepA = [];
+  orbitEach(nest.videoTracks, function (c, t) {
+    var mine = c.projectItem && orbitKey(c.projectItem) === key && Math.abs(c.start.seconds) < tol;
+    if (mine && (!keepV || (t === vt && keepV.t !== vt))) { if (keepV) drop.push(keepV.c); keepV = { c: c, t: t }; }
+    else drop.push(c);
+  });
+  orbitEach(nest.audioTracks, function (c, t) {
+    if (keepAudio && c.projectItem && orbitKey(c.projectItem) === key && Math.abs(c.start.seconds) < tol) keepA.push({ clip: c, track: t });
+    else drop.push(c);
+  });
+  for (var i = 0; i < drop.length; i++) { try { drop[i].remove(false, false); } catch (e) {} }
+  return { video: keepV, audio: keepA, removed: drop.length };
+}
+
 function orbitNest(a) {
   return orbitRun(a, function (args) {
-    var job = args.job, seq = orbitSeq(args.seqId), warnings = [];
+    var job = args.job, seq = orbitSeq(args.seqId), warnings = [], step = 'finding the clip';
+    try {
     app.project.openSequence(seq.sequenceID);
     orbitUseFrames(seq);
-    var fps = orbitFps(seq), B = Math.round(args.buffer * fps) * orbitFrame, tol = 0.5 / fps, vt = job.track - 1, video = null, audio = [];
+    var fps = orbitFps(seq), tol = 0.5 / fps, vt = job.track - 1, video = null, i;
+    var B = Math.round(job.handleFrames) * orbitFrame;
     orbitEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - job.start) < tol) video = c; });
-    if (!video) throw new Error('Cannot find ' + job.label + ' on the timeline.');
-    var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, key = orbitKey(video.projectItem);
+    if (!video) throw new Error('Cannot find ' + job.label + ' on video track ' + job.track + ' at ' + job.start + 's.');
+    var start = video.start.seconds, end = video.end.seconds, origIn = video.inPoint.seconds, origOut = video.outPoint.seconds;
+    var key = orbitKey(video.projectItem), speed = video.getSpeed() || 1, reversed = !!video.isSpeedReversed();
     var label = video.projectItem.getColorLabel(), size = orbitSourceSize(video.projectItem);
-    audio = orbitPartners(seq, key, start, tol);
+    var audio = orbitAudioFor(seq, video, key, tol), allSynced = audio.length > 0;
+    for (i = 0; i < audio.length; i++) if (!audio[i].synced) allSynced = false;
+    var audioState = allSynced ? 'linked' : (audio.length ? 'rebuilt (it was out of sync)' : 'rebuilt (it was missing)');
 
-    // Build the nest from exactly this clip and its linked audio.
+    step = 'making the nest';
+    // Premiere cuts a nest from the in/out range of every track, so it also grabs neighbours. Prune it right after.
     orbitEach(seq.videoTracks, function (c) { c.setSelected(false, false); });
     orbitEach(seq.audioTracks, function (c) { c.setSelected(false, false); });
     video.disabled = false;
-    for (var n = 0; n < audio.length; n++) audio[n].clip.disabled = false;
+    for (i = 0; i < audio.length; i++) audio[i].clip.disabled = false;
     video.setSelected(true, true);
-    for (var i = 0; i < audio.length; i++) audio[i].clip.setSelected(true, true);
+    for (i = 0; i < audio.length; i++) audio[i].clip.setSelected(true, true);
     var oldIn = seq.getInPoint ? seq.getInPoint() : null, oldOut = seq.getOutPoint ? seq.getOutPoint() : null;
     seq.setInPoint(start);
     seq.setOutPoint(end);
@@ -287,37 +327,69 @@ function orbitNest(a) {
       nest.setSettings(st);
     } else warnings.push('source size unknown; check framing');
 
-    // Inside: original moves to the buffer point with its video and audio both off.
-    var innerTrack = -1;
-    orbitEach(nest.videoTracks, function (c, t) { innerTrack = t; c.move(orbitAt(B - c.start.seconds)); c.disabled = true; });
-    orbitEach(nest.audioTracks, function (c) { c.move(orbitAt(B - c.start.seconds)); c.disabled = true; });
-    if (innerTrack < 0) throw new Error('The nest came out empty for ' + job.label);
+    step = 'keeping only ' + job.label + ' in the nest';
+    var kept = orbitPrune(nest, key, vt, tol * 2, allSynced);
+    if (!kept.video) throw new Error('The nest for ' + job.label + ' does not contain the clip. Premiere cut it from the wrong place.');
+    if (kept.removed) warnings.push(kept.removed + ' other clip pieces Premiere pulled into the nest were removed');
+    var innerTrack = kept.video.t;
+
+    step = 'moving the original inside the nest';
+    function place(c) { c.move(orbitAt(B - c.start.seconds)); }
+    place(kept.video.c);
+    kept.video.c.disabled = true;
+    for (i = 0; i < kept.audio.length; i++) place(kept.audio[i].clip);
     function extendInner(c) {
       try {
-        var extra = Math.min(B, c.inPoint.seconds), newStart = c.start.seconds - extra, newEnd = c.end.seconds + B;
-        c.inPoint = orbitSecs(c.inPoint.seconds - extra);
-        c.start = orbitAt(newStart);
-        c.outPoint = orbitSecs(c.outPoint.seconds + B);
-        c.end = orbitAt(newEnd);
-      } catch (e) { warnings.push('original inside the nest was not extended (it is switched off anyway)'); }
+        var want = B * speed, extra = Math.min(want, reversed ? Infinity : c.inPoint.seconds), tl = extra / speed;
+        if (reversed) { c.outPoint = orbitSecs(c.outPoint.seconds + want); c.inPoint = orbitSecs(Math.max(0, c.inPoint.seconds - want)); }
+        else { c.inPoint = orbitSecs(c.inPoint.seconds - extra); c.outPoint = orbitSecs(c.outPoint.seconds + want); }
+        c.start = orbitAt(c.start.seconds - tl);
+        c.end = orbitAt(c.end.seconds + B);
+      } catch (e) { warnings.push('the original inside the nest was not extended'); }
     }
-    orbitEach(nest.videoTracks, extendInner);
-    orbitEach(nest.audioTracks, extendInner);
+    extendInner(kept.video.c);
+    for (i = 0; i < kept.audio.length; i++) extendInner(kept.audio[i].clip);
 
-    // Graded file plus reversed handles, one track above the original.
+    step = 'adding tracks in the nest';
     var top = innerTrack + 1;
     var needV = top + 1 - nest.videoTracks.numTracks, needA = top + 1 - nest.audioTracks.numTracks;
     if (needV > 0 || needA > 0) orbitQE(nest).addTracks(Math.max(needV, 0), nest.videoTracks.numTracks, Math.max(needA, 0));
+
+    var ownAudio = kept.audio.length > 0;
+    if (!allSynced) {
+      step = 'rebuilding the audio from the source file';
+      if (orbitCompound(video.projectItem)) warnings.push('audio is missing or out of sync and this is a nest, so it could not be rebuilt');
+      else if (Math.abs(speed - 1) > 0.001 || reversed) warnings.push('audio is missing or out of sync and the clip is speed changed, so it could not be rebuilt');
+      else {
+        var pi = video.projectItem, extra2 = Math.min(B, origIn);
+        try { pi.setInPoint(orbitSecs(origIn - extra2).seconds, 4); pi.setOutPoint(orbitSecs(origOut + B).seconds, 4); }
+        catch (e) { extra2 = 0; pi.setInPoint(origIn, 4); pi.setOutPoint(origOut, 4); }
+        nest.overwriteClip(pi, orbitAt(B - extra2), top, 0);
+        try { pi.clearInPoint(4); pi.clearOutPoint(4); } catch (e2) {}
+        // Only the sound is wanted; take the picture off again.
+        var temp = [];
+        orbitEach(nest.videoTracks, function (c, t) { if (t === top) temp.push(c); });
+        for (i = 0; i < temp.length; i++) temp[i].remove(false, false);
+        orbitEach(nest.audioTracks, function (c, t) { if (t === 0) { ownAudio = true; kept.audio.push({ clip: c, track: t }); } });
+      }
+    }
+    // One audio source plays inside the nest: the graded file's own sound, or the original's.
+    var useOriginal = !!job.useOriginal || !job.hasAudio;
+    for (i = 0; i < kept.audio.length; i++) kept.audio[i].clip.disabled = !useOriginal;
+
+    step = 'adding the graded file';
     var files = [{ path: job.color, at: job.colorAt }].concat(job.pieces);
     for (i = 0; i < files.length; i++) {
       nest.overwriteClip(orbitImport(files[i].path, bin), orbitAt(files[i].at), top, top);
     }
+    if (useOriginal && ownAudio) orbitEach(nest.audioTracks, function (c, t) { if (t === top) c.disabled = true; });
 
-    // Outside: swap the originals for the nest, showing only the body so no neighbour is touched.
+    step = 'putting the nest on the timeline';
+    var length = end - start;
     nestItem.setInPoint(orbitSnap(B), 4);
-    nestItem.setOutPoint(orbitSnap(B + (end - start)), 4);
+    nestItem.setOutPoint(orbitSnap(B + length), 4);
     nest.setInPoint(orbitSnap(B));
-    nest.setOutPoint(orbitSnap(B + (end - start)));
+    nest.setOutPoint(orbitSnap(B + length));
     var videoFx = orbitSnapshot(video, warnings);
     var audioFx = audio.length ? orbitSnapshot(audio[0].clip, warnings) : null;
     var aTrack = audio.length ? audio[0].track : -1;
@@ -329,6 +401,7 @@ function orbitNest(a) {
     nestItem.clearInPoint(4);
     nestItem.clearOutPoint(4);
 
+    step = 'checking the result';
     var placedV = null, placedA = null;
     orbitEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - start) < tol) placedV = c; });
     orbitEach(seq.audioTracks, function (c, t) { if (t === aTrack && Math.abs(c.start.seconds - start) < tol) placedA = c; });
@@ -336,7 +409,8 @@ function orbitNest(a) {
     if (Math.abs(placedV.end.seconds - end) > tol) {
       throw new Error('The nest for ' + job.label + ' landed with the wrong length and may have covered the next clip. Use Edit > Undo.');
     }
-    var mapTime = function (k) { return B + (k - origIn); };
+    step = 'copying effects';
+    var mapTime = function (k) { return B + (k - origIn) / speed; };
     orbitApply(videoFx, placedV, seq, 'video', vt, mapTime, warnings);
     if (placedA && audioFx) orbitApply(audioFx, placedA, seq, 'audio', aTrack, mapTime, warnings);
     var off = job.disabled || '';
@@ -344,7 +418,11 @@ function orbitNest(a) {
     if (placedA) placedA.disabled = off.indexOf('A') >= 0;
     if (oldIn !== null && Number(oldIn) >= 0) seq.setInPoint(Number(oldIn));
     if (oldOut !== null && Number(oldOut) >= 0) seq.setOutPoint(Number(oldOut));
-    return { warnings: warnings };
+    return { warnings: warnings, audio: audioState, speed: speed, reversed: reversed };
+    } catch (e) {
+      var where = 'Step: ' + step + '. Clip: ' + job.label + ' (video track ' + job.track + ', at ' + job.start + 's, speed ' + Math.round((speed || 1) * 100) + '%).';
+      throw new Error(String(e.message || e) + ' ' + where + (e.line ? ' [host.jsx line ' + e.line + ']' : ''));
+    }
   });
 }
 
