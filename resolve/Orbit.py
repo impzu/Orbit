@@ -90,6 +90,19 @@ def read_last():
     return load_json(LAST_EXPORT) or {}
 
 
+def nearest_folder(path):
+    """`path` if it is a folder, else the closest folder above it that exists, else ''."""
+    path = (path or "").strip()
+    while path:
+        if os.path.isdir(path):
+            return path
+        parent = os.path.dirname(path)
+        if parent == path:
+            break
+        path = parent
+    return ""
+
+
 def write_last(**patch):
     data = dict({"version": 1, "xml": "", "graded": ""}, **read_last())
     data.update(patch)
@@ -107,8 +120,9 @@ def read_manifest(path):
 
 
 def graded_folder(cfg, manifest_path):
+    """The folder that holds the timestamped export folders."""
     if cfg["video"]:
-        return os.path.join(cfg["video"], "GRADED")
+        return cfg["video"]
     recorded = (load_json(manifest_path) or {}).get("gradedFolder")  # written by Premiere from orbit_project.json
     if recorded:
         return recorded
@@ -328,17 +342,27 @@ def relayer(resolve, cfg, log):
 
 
 def next_version(folder, clip_key):
+    """One more than the newest version of this clip anywhere in `folder` or the export folders inside it."""
     n = 0
-    for f in os.listdir(folder):
-        if f.endswith(".orbit.json"):
-            try:
-                with open(os.path.join(folder, f), encoding="utf-8") as fh:
-                    d = json.load(fh)
-            except (OSError, ValueError):
-                continue
-            if d.get("id") == clip_key:
-                n = max(n, d.get("version", 0))
+    places = [folder] + [os.path.join(folder, e) for e in os.listdir(folder) if os.path.isdir(os.path.join(folder, e))]
+    for place in places:
+        for f in os.listdir(place):
+            if f.endswith(".orbit.json"):
+                try:
+                    with open(os.path.join(place, f), encoding="utf-8") as fh:
+                        d = json.load(fh)
+                except (OSError, ValueError):
+                    continue
+                if d.get("id") == clip_key:
+                    n = max(n, d.get("version", 0))
     return n + 1
+
+
+def export_folder(root, timeline_name, now=None):
+    """A new folder for this export: <timeline>_<date>_<time>, inside the graded folder."""
+    base = re.sub(r"_relayered_\d{6}$", "", timeline_name)
+    base = re.sub(r'[<>:"/\\|?*]', "_", base).strip(" .") or "export"
+    return os.path.join(root, "%s_%s" % (base, (now or datetime.datetime.now()).strftime("%Y-%m-%d_%H%M%S")))
 
 
 def file_name(template, label, version, timeline):
@@ -395,6 +419,9 @@ def default_video_folder(cfg, timeline_name, project_name):
     try:
         manifest = find_manifest(blank, timeline_name)
     except (RuntimeError, OSError):
+        last = read_last().get("gradedRoot", "")
+        if last and os.path.isdir(last):
+            return last
         name = re.sub(r'[<>:"/\\|?*]', "_", project_name) or "<project name>"
         manifest = os.path.join(PROJECTS, name, "xml", "orbit_clips.json")
     return graded_folder(blank, manifest)
@@ -633,9 +660,12 @@ def export_clips(resolve, cfg, log):
     manifest_path = manifest_path or find_manifest(cfg, tl.GetName())
     manifest = read_manifest(manifest_path)
     by_id = {c["id"]: c for c in manifest["clips"]}
-    folder = graded_folder(cfg, manifest_path)
+    root = graded_folder(cfg, manifest_path)
+    os.makedirs(root, exist_ok=True)
+    folder = export_folder(root, tl.GetName())   # every export gets its own folder
     os.makedirs(folder, exist_ok=True)
-    write_last(graded=folder, xml=os.path.dirname(manifest_path))
+    write_last(graded=folder, gradedRoot=root, xml=os.path.dirname(manifest_path))
+    log("Graded folder: %s\nThis export: %s" % (root, folder))
     fps = timeline_fps(tl)
 
     videos = list(items(tl, "video"))
@@ -696,7 +726,7 @@ def export_clips(resolve, cfg, log):
                 for i in range(1, counts["audio"] + 1):
                     tl.SetTrackEnable("audio", i, False)
                 step(step="choosing the file name")
-                version = next_version(folder, info["id"])
+                version = next_version(root, info["id"])
                 name = file_name(cfg["template"], clip["label"], version, manifest.get("timeline", ""))
                 if os.path.exists(os.path.join(folder, name + "." + ext)):
                     raise RuntimeError("%s.%s already exists. Keep {name} and {version} in the naming template." % (name, ext))
@@ -875,7 +905,7 @@ def main(resolve, fusion, bmd):
                     text("<b>2. Relayer</b>  Puts every clip on V1 with a gap between them, on a copy of the timeline."),
                     button("relayer", "Relayer"),
                     text("<b>3. Grade</b>  Grade the relayered timeline shot by shot."),
-                    text("<b>4. Export</b>  Renders every clip on its own into the GRADED folder."),
+                    text("<b>4. Export</b>  Renders every clip on its own into a new timestamped folder inside the graded folder."),
                     button("export", "Export graded clips"),
                     # The log lives on this page so it fills all the space under the buttons.
                     ui.TextEdit({"ID": "log", "ReadOnly": True, "Weight": 1,
@@ -973,7 +1003,8 @@ def main(resolve, fusion, bmd):
     def browse(key):
         def handler(ev):
             os.makedirs(PROJECTS, exist_ok=True)
-            chosen = fusion.RequestDir(PROJECTS)
+            start = nearest_folder(ui_items[key].Text.strip() or ui_items[key].PlaceholderText or "") or PROJECTS
+            chosen = fusion.RequestDir(start)
             if chosen:
                 ui_items[key].Text = str(chosen)
         return handler
@@ -1029,8 +1060,8 @@ def main(resolve, fusion, bmd):
         try:
             gather()
             os.makedirs(PROJECTS, exist_ok=True)
-            start = read_last().get("xml", "")
-            start = start if start and os.path.isdir(start) else PROJECTS  # the last export's folder first
+            last = read_last()   # the last export's folder first, then the folder above it
+            start = nearest_folder(last.get("xml", "")) or nearest_folder(last.get("xmlRoot", "")) or PROJECTS
             chosen = fusion.RequestFile(start, "", {"FReqS_Title": "Pick the XML from Premiere",
                                                        "FReqS_Filter": "XML files (*.xml)|*.xml"})
             if chosen:

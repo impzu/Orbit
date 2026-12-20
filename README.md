@@ -82,7 +82,8 @@ H:\FilmName\Adobe\
     orbit_project.json       this project's folder settings
     xml\                     one folder per export
       timeline_2026-12-20_013000\   the XML and its clip list (orbit_clips.json)
-    graded\                  graded clips
+    graded\                  one folder per Resolve export
+      cut_2026-12-20_034607\       the graded clips and their .orbit.json files
 ```
 
 `orbit_project.json` is made the first time you export or save settings. The XML and Video folder boxes in
@@ -90,19 +91,27 @@ Premiere's Settings tab belong to the open project and are saved in this file, s
 Folders inside `orbit` are stored relative to it, so you can move the whole project. Edit the boxes in
 Premiere rather than the file.
 
-Every Export timeline XML makes a new folder named after the timeline and the time, so an older export is never
-overwritten. Import in Premiere uses the newest one (the one `last_export.json` points to).
+Every Export timeline XML makes a new folder named after the timeline and the time, and everything from that
+export goes inside it: the XML, the clip list and the working files. Every Resolve **Export graded clips** does the
+same inside the graded folder, so an older export is never overwritten. Graded files are named
+`COLOR_<clip>_v01`; the version goes up each time the same clip is exported again. Import in Premiere uses, for each
+clip, its newest graded file from any of those folders, so re-exporting only a few clips works.
 
 If the project has never been saved, Orbit uses `%APPDATA%\orbit\projects\<project name>\` until it is.
 Other settings (theme and so on) stay in `%APPDATA%\orbit\` (`orbit_premiere.json`, `orbit_resolve.json`).
 
-`%APPDATA%\orbit\last_export.json` remembers where the last export went: `xml` (written when Premiere exports)
-and `graded` (written when Resolve exports). Resolve's **Import XML** dialog opens in the `xml` folder, and
-Premiere's import buttons use both folders first, falling back to the open project's own. The log shows
-which folders were used.
+`%APPDATA%\orbit\last_export.json` remembers where the last export went: the XML export folder and the folder
+that holds it (`xml`, `xmlRoot`), and the graded export folder and the folder that holds it (`graded`, `gradedRoot`).
+It is used the same way everywhere:
+- **Folder boxes:** leave a box empty and the grey text shows the folder Orbit will use. In Premiere that is the
+  folder from this project's last export, or the default if there is none. In Resolve it is the graded folder of
+  the current timeline's clip list, or the last graded folder.
+- **Browse** opens at that folder.
+- **Resolve's Import XML** opens inside the last XML export folder.
+- **Premiere's import buttons** read the last XML and graded folders first. The log shows which were used.
 
-Resolve reads the clip list from beside the XML you import, and renders into the video folder Premiere recorded in it. The Video folder box in Resolve's own Settings overrides this. Resolve then renders into a `GRADED` folder inside
-it, so point Premiere's video folder at that `GRADED` folder.
+Resolve reads the clip list from beside the XML you import, and renders into the graded folder Premiere recorded in
+it. The Video folder box in Resolve's own Settings overrides that.
 
 ## Export presets
 - **Original** tries to match each source file's format. It stops if that would lose quality

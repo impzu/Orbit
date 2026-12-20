@@ -3,9 +3,17 @@
   var cfg = window.OrbitPaths.loadConfig({ version: 3, ffmpeg: 'ffmpeg', theme: '#7b8cff' });
   var PATHS = window.OrbitPaths;
   // The folders of whichever project is open right now.
+  // The folders in use: what is typed in the box, else where this project's last export went, else the default.
+  function effectiveFolders(res) {
+    var base = PATHS.dir(res.name, res.file), f = PATHS.folders(PATHS.read(base), res.name, res.file), box = PATHS.boxes(base), last = PATHS.readLast();
+    if (last.project === res.name) {
+      if (!box.xml && last.xmlRoot && fs.existsSync(last.xmlRoot)) f.xml = last.xmlRoot;
+      if (!box.graded && last.gradedRoot && fs.existsSync(last.gradedRoot)) f.graded = last.gradedRoot;
+    }
+    return f;
+  }
   async function projectFolders() {
-    var res = await host('orbitProject'), base = PATHS.dir(res.name, res.file);
-    return PATHS.folders(PATHS.read(base), res.name, res.file);
+    return effectiveFolders(await host('orbitProject'));
   }
   var $ = function (id) { return document.getElementById(id); };
   var STEP = '', VERSION = '0.5';
@@ -73,7 +81,7 @@
   async function showDefaults() {
     var name = '<project name>', file = '';
     try { var proj = await host('orbitProject'); name = proj.name; file = proj.file; } catch (e) {}
-    var shown = window.OrbitPaths.folders({}, name, file);
+    var shown = effectiveFolders({ name: name, file: file });
     ['xml', 'graded'].forEach(function (k) {
       // safe() replaces < and >, so put the stand-in name back for display.
       var text = name === '<project name>' ? shown[k].replace('_project name_', name) : shown[k];
@@ -119,7 +127,8 @@
     fs.mkdirSync(dirs.xml, { recursive: true });
     fs.mkdirSync(dirs.graded, { recursive: true });
     PATHS.write(dirs.dir, (await host('orbitProject')).name, dirs.xml, dirs.graded);
-    var raw = path.join(dirs.xml, '_premiere_raw.xml');
+    log('XML folder: ' + dirs.xml + '\nGraded folder: ' + dirs.graded);
+    var raw = path.join(dirs.xml, '_premiere_raw_' + Date.now().toString(36) + '.xml');
     stage('reading the timeline from Premiere (this can take a moment on long timelines)');
     var res = await host('orbitExport', { xml: raw });
     log('Premiere gave ' + res.clips.length + ' video clips from timeline "' + res.timeline + '" at ' + res.fps.toFixed(3) + ' fps.');
@@ -149,6 +158,8 @@
     var safe = res.timeline.replace(/[<>:"\/\\|?*]/g, '_');
     var exportDir = path.join(dirs.xml, safe + '_' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()));
     fs.mkdirSync(exportDir, { recursive: true });
+    var movedRaw = path.join(exportDir, '_premiere_raw.xml');
+    try { fs.renameSync(raw, movedRaw); raw = movedRaw; } catch (e) { /* stays where it is; it is deleted below */ }
     var out = path.join(exportDir, safe + '_for_resolve.xml');
     var doc = new DOMParser().parseFromString(xml, 'text/xml'), video = doc.getElementsByTagName('video');
     var sequenceVideo = Array.prototype.filter.call(video, function (v) { return v.parentNode.nodeName === 'media' && v.parentNode.parentNode.nodeName === 'sequence'; })[0];
@@ -162,7 +173,7 @@
     fs.writeFileSync(out, xml);
     fs.writeFileSync(path.join(exportDir, 'orbit_clips.json'), JSON.stringify({ version: 4, timeline: res.timeline, fps: res.fps, clips: res.clips, gradedFolder: dirs.graded }, null, 2));
     try { fs.unlinkSync(raw); } catch (e) { /* the raw export is only a working file */ }
-    PATHS.writeLast({ project: (await host('orbitProject')).name, xml: exportDir, graded: dirs.graded });
+    PATHS.writeLast({ project: (await host('orbitProject')).name, xml: exportDir, xmlRoot: dirs.xml, graded: dirs.graded, gradedRoot: dirs.graded });
     res.skipped.forEach(function (s) { log('Left out: ' + s, 'warn'); });
     var offCount = res.clips.filter(function (c) { return c.disabled; }).length;
     if (offCount) log(offCount + ' of these are disabled. Resolve gets them switched on so you can grade them; they come back disabled.');
@@ -191,11 +202,11 @@
   }
 
   async function importColor(mode) {
-    var dirs = await projectFolders(), graded = dirs.graded, xmlDir = dirs.xml, last = PATHS.readLast();
+    var proj = await host('orbitProject'), dirs = effectiveFolders(proj), graded = dirs.graded, xmlDir = dirs.xml, last = PATHS.readLast();
     // The folders of the last export come first. The open project's own folders are the fallback.
-    if (last.xml && fs.existsSync(path.join(last.xml, 'orbit_clips.json'))) xmlDir = last.xml;
+    if (last.project === proj.name && last.xml && fs.existsSync(path.join(last.xml, 'orbit_clips.json'))) xmlDir = last.xml;
     else xmlDir = newestExport(dirs.xml);
-    if (last.graded && fs.existsSync(last.graded)) graded = last.graded;
+    if (last.project === proj.name && last.graded && fs.existsSync(last.graded)) graded = last.graded;
     var list_file = path.join(xmlDir, 'orbit_clips.json');
     log('XML folder: ' + xmlDir + '\nGraded folder: ' + graded);
     if (!fs.existsSync(list_file)) throw new Error('Nothing has been exported from this project yet. Looked in ' + xmlDir);
@@ -233,7 +244,7 @@
       STEP = 'preparing ' + m.label;
       try { built = await window.Handles.prepare(cfg, graded, data, speed, reversed, length); }
       catch (e) {
-        log('FAILED preparing ' + m.label + ': ' + e.message + '\nGraded file: ' + path.join(graded, data.file) + '\nSpeed ' + Math.round(speed * 100) + '%' + (reversed ? ' reversed' : '') + ', length ' + length + ' frames, ffmpeg "' + cfg.ffmpeg + '".', 'bad');
+        log('FAILED preparing ' + m.label + ': ' + e.message + '\nGraded file: ' + path.join(data.dir || graded, data.file) + '\nSpeed ' + Math.round(speed * 100) + '%' + (reversed ? ' reversed' : '') + ', length ' + length + ' frames, ffmpeg "' + cfg.ffmpeg + '".', 'bad');
         continue;
       }
       if (built.warn) log(m.label + ': ' + built.warn, 'warn');
@@ -316,8 +327,13 @@
   document.querySelectorAll('.browse').forEach(function (b) {
     b.onclick = function () {
       var id = b.getAttribute('data-for');
-      var start = path.join(window.OrbitPaths.home, 'projects');
-      fs.mkdirSync(start, { recursive: true });
+      // Start at the folder in the box, or the grey one shown in it (this project's last location), or the nearest folder that exists.
+      var start = $(id).value || $(id).placeholder || '';
+      while (start && !fs.existsSync(start) && path.dirname(start) !== start) start = path.dirname(start);
+      if (!start || !fs.existsSync(start)) {
+        start = path.join(window.OrbitPaths.home, 'projects');
+        fs.mkdirSync(start, { recursive: true });
+      }
       var r = window.cep.fs.showOpenDialogEx(false, true, 'Choose a folder', start);
       if (r && r.data && r.data.length) $(id).value = r.data[0];
       showDefaults();

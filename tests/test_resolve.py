@@ -109,7 +109,10 @@ assert all(v[i+1].start-v[i].GetEnd()==24 for i in range(2))
 assert v[1].on, "everything is switched on in Resolve"
 assert all(json.loads(mk["customData"][len(m.MARK):]).keys()=={"id","manifest"} for x in v for mk in x.marks.values())
 m.export_clips(R(p),cfg,out.append); m.export_clips(R(p),cfg,out.append)
-names=sorted(f for f in os.listdir(d+"/GRADED")); print(names)
+import glob
+def gfind(name): return glob.glob(d+"/GRADED/*/"+name)
+stamps=[x for x in os.listdir(d+"/GRADED")]; assert len(stamps)==1 and stamps[0].startswith("cut_") and os.path.isdir(d+"/GRADED/"+stamps[0]), stamps
+names=sorted(os.path.basename(f) for f in glob.glob(d+"/GRADED/*/*")); print(names)
 assert "COLOR_A001_02_v02.orbit.json" in names
 s,off=[x for x in p.renders if x[0]["CustomName"]=="COLOR_A002_v01"][0]; assert s["MarkIn"]==v[1].start and s["MarkOut"]==v[1].GetEnd()-1 and s["ExportAudio"] is False and "AudioBitDepth" not in s
 assert not any(v is False for v in tl.en.values()), "tracks restored"
@@ -117,7 +120,7 @@ assert ("video",v[1].track) not in off and len([k for k in off if k[0]=="video"]
 try: m.pick_format(p,"Original",MPI("/m/x.mp4",**{"Video Codec":"H.264","Bit Depth":"10"})); raise SystemExit("no stop")
 except RuntimeError as e: print("expected:",e)
 assert v[1].on and v[0].on, "everything stays switched on in Resolve"
-assert json.load(open(d+"/GRADED/COLOR_A002_v01.orbit.json"))["disabled"]=="A&V"
+assert json.load(open(gfind("COLOR_A002_v01.orbit.json")[0]))["disabled"]=="A&V"
 assert m.effective_preset("Original",MPI("/m/a.braw"))=="ProRes 422 HQ" and m.effective_preset("Original",MPI("/m/a.mp4"))=="Original"
 assert NOTES=={"COLOR_A002_v01.mov":"disabled(A&V)","COLOR_A002_v02.mov":"disabled(A&V)"}, NOTES
 assert "#111111" in m.style_for("#f2c14e",m.BUTTON) and "#ffffff" in m.style_for("#202060",m.BUTTON) and "#7b8cff" in m.style_for("junk",m.BUTTON)
@@ -128,7 +131,7 @@ for name,tname in (("Film","cut"),("Other","zzz")):
 film=os.path.join(m.PROJECTS,"Film","xml","orbit_clips.json")
 assert m.find_manifest(dict(m.DEFAULTS),"cut_relayered_101500")==film
 assert m.graded_folder(dict(m.DEFAULTS),film)==os.path.join(m.PROJECTS,"Film","graded")
-json.dump({"gradedFolder":"/D/graded"},open(d+"/rec.json","w")); assert m.graded_folder(dict(m.DEFAULTS),d+"/rec.json")=="/D/graded" and m.graded_folder(dict(m.DEFAULTS,video="/V"),d+"/rec.json")==os.path.join("/V","GRADED")
+json.dump({"gradedFolder":"/D/graded"},open(d+"/rec.json","w")); assert m.graded_folder(dict(m.DEFAULTS),d+"/rec.json")=="/D/graded" and m.graded_folder(dict(m.DEFAULTS,video="/V"),d+"/rec.json")=="/V"
 assert m.graded_folder(dict(m.DEFAULTS),"/elsewhere/orbit_clips.json")==os.path.join("/elsewhere","GRADED")
 assert m.graded_folder(dict(m.DEFAULTS),"/H/Film/Adobe/orbit/xml/orbit_clips.json")==os.path.join("/H/Film/Adobe/orbit","graded")
 # import: same-named timeline already present, so the copy must be renamed
@@ -250,6 +253,17 @@ was=v[1].start; v[1].start=v[0].start+10; tl.allow_overlap=True; n0=len(p.render
 try: m.export_clips(R(p),cfg,msgs.append); assert False
 except RuntimeError as e: assert "overlaps" in str(e), e
 assert len(p.renders)==n0; v[1].start=was; tl.allow_overlap=False
+# timestamped export folders and the last location
+import datetime as _dt
+assert m.export_folder("/G","cut_relayered_101500",_dt.datetime(2026,12,20,3,46,7))==os.path.join("/G","cut_2026-12-20_034607")
+assert m.export_folder("/G","a/b:c",_dt.datetime(2026,1,2,3,4,5))==os.path.join("/G","a_b_c_2026-01-02_030405")
+root=tempfile.mkdtemp(); os.makedirs(root+"/cut_2026-12-20_030000"); json.dump({"id":"k","version":3},open(root+"/cut_2026-12-20_030000/x.orbit.json","w"))
+json.dump({"id":"k","version":1},open(root+"/old.orbit.json","w")); assert m.next_version(root,"k")==4 and m.next_version(root,"other")==1
+assert m.nearest_folder(root+"/nope/deeper")==root and m.nearest_folder("")=="" and m.nearest_folder(root)==root
+m.HOME=tempfile.mkdtemp(); m.LAST_EXPORT=os.path.join(m.HOME,"last_export.json"); m.PROJECTS=tempfile.mkdtemp()
+m.write_last(gradedRoot=root,xml=root); assert m.read_last()["gradedRoot"]==root
+assert m.default_video_folder(dict(m.DEFAULTS),"nothing here","P")==root, "the box shows the last graded location when no clip list matches"
+os.rmdir(root+"/cut_2026-12-20_030000") if False else None
 print("RESOLVE OK")
 
 # build the whole window against a stand-in UIManager, so every ID the code touches exists

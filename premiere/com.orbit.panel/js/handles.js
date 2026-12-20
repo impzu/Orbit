@@ -2,14 +2,26 @@
 (function (root) {
   var fs = require('fs'), path = require('path'), cp = require('child_process');
 
+  /* The newest graded file for a clip. `folder` is a graded folder or the folder that holds the timestamped export
+     folders; both are searched. A re-export of a few clips lands in a newer folder, and those clips win. */
   function latestGraded(folder, id) {
-    var best = null;
-    fs.readdirSync(folder).forEach(function (f) {
-      if (!/\.orbit\.json$/.test(f)) return;
-      var d;
-      try { d = JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8')); } catch (e) { return; }
-      if (d.id !== id || !fs.existsSync(path.join(folder, d.file))) return;
-      if (!best || d.version > best.version) best = d;
+    var best = null, dirs = [folder];
+    try {
+      fs.readdirSync(folder).forEach(function (n) {
+        var p = path.join(folder, n);
+        try { if (fs.statSync(p).isDirectory()) dirs.push(p); } catch (e) { /* skip */ }
+      });
+    } catch (e) { return null; }
+    dirs.forEach(function (dir) {
+      var names; try { names = fs.readdirSync(dir); } catch (e) { return; }
+      names.forEach(function (f) {
+        if (!/\.orbit\.json$/.test(f)) return;
+        var d, sc = path.join(dir, f);
+        try { d = JSON.parse(fs.readFileSync(sc, 'utf8')); } catch (e) { return; }
+        if (d.id !== id || !fs.existsSync(path.join(dir, d.file))) return;
+        d.dir = dir; d.stamp = fs.statSync(sc).mtimeMs;
+        if (!best || d.stamp > best.stamp || (d.stamp === best.stamp && d.version > best.version)) best = d;
+      });
     });
     return best;
   }
@@ -98,7 +110,7 @@
   /* The file to put on top of a clip. `speed` and `reversed` come from the clip in Premiere; `length` is its length on
      the timeline in frames. Returns { color: path to the file, frames, retimed, warn }. */
   async function prepare(cfg, graded, data, speed, reversed, length) {
-    var src = path.join(graded, data.file);
+    var src = path.join(data.dir || graded, data.file);
     speed = speed || 1;
     var changed = Math.abs(speed - 1) > 0.001 || !!reversed, out;
     if (changed) {
