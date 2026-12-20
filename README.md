@@ -8,10 +8,6 @@
 
 Orbit is two panels: one inside Premiere and one inside Resolve. They pass your cut back and forth.
 
-> **Status: beta.** Every step has been run on a real project, and the checks are automatic, but the newest
-> simplified version (picture only, no handles) has not yet been through a full round trip on a long timeline.
-> Expect rough edges, and work on a copy of your project.
-
 ## Why it exists
 Premiere is where many people edit. Resolve is where many people color. Moving a finished cut between them
 usually means exporting a file, fixing what did not survive, rendering shots one by one and lining them up
