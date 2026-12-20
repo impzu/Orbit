@@ -485,6 +485,13 @@ def stereo_sources(text):
                 name = names.get(f.get("id"))
                 if name:
                     found.add(name.lower())
+    # Newer Premiere exports mark a stereo clip that was split over two mono tracks on the clip itself.
+    for clip in root.iter("clipitem"):
+        if clip.get("premiereChannelType") == "stereo":
+            f = clip.find("file")
+            name = names.get(f.get("id")) if f is not None else None
+            if name:
+                found.add(name.lower())
     return found
 
 

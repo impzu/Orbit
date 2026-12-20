@@ -58,3 +58,13 @@ for c in s2.iter('clipitem'):
         if ref not in ids or (int(l.findtext('trackindex')), int(l.findtext('clipindex'))) != ids[ref]: badl += 1
 print('bad links', badl)
 print('keys filled', sum(1 for k in keep2 if 'flatStart' in k), 'with audio', sum(1 for k in keep2 if k['audioClips']), 'without', sum(1 for k in keep2 if not k['audioClips']))
+
+# Resolve must still be able to tell which of the kept clips were stereo, so it can rejoin the two mono halves.
+import importlib.util
+spec = importlib.util.spec_from_file_location("crt", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "resolve", "Orbit.py"))
+orbit = importlib.util.module_from_spec(spec); spec.loader.exec_module(orbit)
+stereo = orbit.stereo_sources(out)
+kept_audio = {c.findtext('name').lower() for t in at for c in t.findall('clipitem')}
+print('stereo sources after cleaning', len(stereo))
+assert stereo and stereo <= {n.lower() for n in orbit.stereo_sources(src)}, 'cleaner lost the stereo markers'
+assert any(n in stereo for n in kept_audio), 'no kept audio is recognised as stereo'
