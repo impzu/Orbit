@@ -8,7 +8,8 @@
 
 Orbit is two panels: one inside Premiere and one inside Resolve. They pass your cut back and forth.
 
-> **Status: working beta.** The full trip, from Premiere to Resolve and back, has been run on a real project.
+> **Status: beta.** Every step has been run on a real project, and the checks are automatic, but the newest
+> simplified version (picture only, no handles) has not yet been through a full round trip on a long timeline.
 > Expect rough edges, and work on a copy of your project.
 
 ## Why it exists
@@ -28,8 +29,13 @@ Only the **picture** goes to Resolve. Audio never leaves Premiere.
    between them. Clips that are not part of the Premiere export are removed. Everything is switched on, so you
    can grade it all.
 4. **Grade** each shot, including disabled ones.
-5. **Resolve: Export Timeline** (or **Export Selected Clips**: press I and O on the timeline first, and every clip touching that range is exported; **STOP** cancels the render in progress; **Open Folder** shows the latest export). Every clip is rendered on its own: exactly that clip's frames, picture only,
-   at the timeline's frame rate. Orbit checks every finished file for the right frame count and rate.
+5. **Resolve: Export.** Every clip is rendered on its own: exactly that clip's frames, picture only, at the
+   timeline's frame rate. Orbit checks every finished file for the right frame count and rate, and stops if one is wrong.
+   - **Export Timeline** renders every clip.
+   - **Export Selected Clips** renders the clips touching the timeline's In to Out range. Press **I** and **O** on
+     the timeline first. (Resolve does not let scripts see which clips are highlighted, so the range is used instead.)
+   - **STOP** ends the render in progress and starts nothing further. **Open Folder** shows the latest export.
+   - Do not edit the timeline while it exports.
 6. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
    (a timeline inside a clip) named `NEST_<clip>`, placed in an `ORBIT/NESTS` bin (graded files go in `ORBIT/GRADED`)
    with the original's label color and effects. A nest holds only that one clip's picture and audio, nothing else
@@ -42,7 +48,7 @@ There are no handles, buffers or reversed frames.
 ## What you need
 - Windows 10 or 11
 - Adobe Premiere Pro 26
-- DaVinci Resolve **Studio** 21.2 or newer (the free version will not run the panel)
+- DaVinci Resolve **Studio** (tested on 21.2; the free version will not run the panel)
 - [Python 3](https://www.python.org/downloads/) (64-bit), used by Resolve
 - [ffmpeg](https://ffmpeg.org/), used to put speed changes back into graded clips: `winget install ffmpeg`
 - [Git](https://git-scm.com/download/win), if you want to update with one command
@@ -116,11 +122,14 @@ it. The Video folder box in Resolve's own Settings overrides that.
 ## Export presets
 - **Original** tries to match each source file's format. It stops if that would lose quality
   (for example 10-bit H.264). It is still a re-encode. MP4 sources are saved as `.mov`.
-- **QuickTime/H.264** makes smaller files. Orbit sets the render rate to the timeline's rate for every preset; Resolve otherwise keeps the rate of the last render, and a file at the wrong rate looks choppy in Premiere.
+- **QuickTime/H.264** makes smaller files.
 - **ProRes 422 HQ** makes large files and is the safest choice for keeping the grade as you see it.
 
 Raw footage (such as `.braw`) and nested clips always export as ProRes 422 HQ under *Original*.
 Still images always export as ProRes 4444.
+
+Every preset renders at the **timeline's frame rate**. Resolve otherwise keeps the rate of its last render, and a file
+at the wrong rate looks choppy in Premiere.
 
 ## First test
 If you are trying Orbit for the first time, use a copy of a project with about five clips: one plain, one with scale/position and color effects,
@@ -149,8 +158,8 @@ mode: the picture should be black.
 - **J and L cuts:** audio that does not start with its picture stays on the timeline unchanged.
 - **Black video and loose audio** are not sent. Premiere keeps them where they are.
 - **Video tab (Resolve)** fine-tunes the export. The presets stay, and every option starts on **Auto**, which does
-  what Orbit always did. You can set resolution, frame rate, quality or bitrate, encoding profile, multi-pass,
-  network optimization, alpha, and color and gamma tags. If Resolve refuses an option, that clip still renders and
+  what Orbit always did. You can set resolution, frame rate (Auto or Custom), quality or bitrate, encoding profile,
+  multi-pass, network optimization, alpha, and color and gamma tags. If Resolve refuses an option, that clip still renders and
   the log says which value it ignored.
 - **23.976 and other non-whole frame rates:** a 1 second gap is 24 frames at 23.976. Orbit snaps every
   nest position to whole frames, so clips do not land a frame off.
@@ -160,8 +169,8 @@ mode: the picture should be black.
 - **If Resolve refuses a render setting** (an odd frame size), Orbit falls back and logs a `CHECK SIZE` line.
   If it refuses the frame rate, that clip is not rendered. Look at the clips the log names.
 - **Choppy or wrong-length clips:** a graded file whose frame rate is not the timeline's (for example 29.97 on a
-  23.976 timeline) plays unevenly. Orbit now pins the render rate and checks every file; the log says
-  `CHECK RENDER` for any that are off. Render those again.
+  23.976 timeline) plays unevenly. Orbit renders at the timeline rate and checks every file. A file with the wrong
+  frame count or rate is deleted and the export stops, with the reason in the log. Leave Frame rate on Auto.
 - **Left out:** titles, graphics, color mattes and adjustment layers. The log lists each one.
 - **New grade versions:** import again from your original timeline; clips already nested are skipped.
 - Keep the small `.orbit.json` file beside each graded clip. Premiere reads it.
@@ -180,11 +189,12 @@ mode: the picture should be black.
 | `ffmpeg not found` | Enter the full path to `ffmpeg.exe` in Premiere's settings and press **Test** |
 | `No clips matched` | Export again from Premiere and import the new XML |
 | `This clip list was made by an older Orbit` | Export the timeline again from Premiere, then Import XML, Relayer and export from Resolve |
-| Errors that say `STOPPED while ...` or `FAILED` | The message names the step, clip, file and settings. Copy all of it into a GitHub issue |
+| Errors that say `STOPPED` or `FAILED` | The message names the step, clip, file and settings. Copy all of it into a GitHub issue |
 | A panel closes or Premiere stops responding | Send `%APPDATA%\orbit\orbit_log.txt`. Both panels add to this one file and never clear it. Each time a panel opens, and each action, gets a marker line (`[Premiere]` or `[Resolve]`) |
-| `CHECK`, `FAILED` or `NOT EXPORTED` in the Resolve log | Check the clips it names. Send the log if it keeps happening |
-| Anything that says `STOPPED` | Copy the message from the log into a GitHub issue |
-| Premiere stops responding partway through **Import** | Known issue (see below). Force-close Premiere, delete the half-made `_COLOR` copy, and import again |
+| `CHECK`, `FAILED` or `NOT EXPORTED` in the Resolve log | Check the clips it names. Anything that says `STOPPED`: copy the message into a GitHub issue |
+| Premiere stops responding partway through **Import** | Known issue (see above). Force-close Premiere, delete the half-made `_COLOR` copy, and import again |
+| **Export Selected Clips** says there is no In/Out range | Press **I** and **O** on the timeline around the clips, then try again |
+| The Resolve panel still behaves like the old version after an update | Close and reopen Resolve. It keeps the old script loaded until it restarts |
 
 ## What's in this repo
 | Path | Contents |

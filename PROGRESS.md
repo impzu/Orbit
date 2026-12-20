@@ -16,14 +16,14 @@ Orbit: a Premiere Pro panel and a Resolve Studio panel for a color-grading round
 
 ## Open items
 - [ ] Run the small test in the real apps: about 5 clips, one sped up, one disabled, one 29.97 fps. Ungraded, then check with the Difference blend mode.
-- [ ] Confirm Resolve renders H.264 at the timeline frame rate. The old "choppy" files were 29.97 fps files on a 23.976 timeline (`C047`, `C049`, `JHN_0242`). Export now pins the rate and logs `CHECK RENDER` for any file that is off.
+- [ ] Confirm Resolve renders every clip at the timeline frame rate in a full export. The 2026-12-20 test run rendered 29.97 fps clips at 29.97 because Frame rate was on "Match source" (now removed). Export now stops on any file that is off.
 - [ ] Premiere can freeze partway through a long import (seen after about 38 of 81 nests). Cause unknown. See README, Known issues.
 - [ ] Speed changes during a clip (ramps) get their average speed.
 
 ## Public release checklist
 - [ ] Fix the long-import freeze
 - [ ] Choose a license and add `LICENSE`
-- [ ] Update remaining `ColorsRoundtrip` references
+- [x] Update remaining `ColorsRoundtrip` references (only the installer's cleanup of the old names is left)
 - [ ] Screenshots of both panels in the README
 - [ ] Test on a clean Windows machine (fresh Premiere 26 and Resolve Studio, no dev tools)
 - [ ] Decide which Premiere and Resolve versions are supported, and say so
@@ -31,8 +31,8 @@ Orbit: a Premiere Pro panel and a Resolve Studio panel for a color-grading round
 - [ ] Remove the ALPHA banner once the full round trip is reliable
 
 ## History
+- 2026-12-20: Export Timeline / Export Selected Clips (In-Out), STOP and Open Folder. Frame rate is always the timeline's ("Match source" removed); a render with the wrong frame count or rate is deleted and stops the export. Log follows the newest line.
 - 2026-12-20: simplified to picture-only with no handles. Removed Copy grades (it could overwrite grades). Removed the recovery branch.
 - 2026-12-20: flat relayer, one clip per nest, full error context in both panels.
 - Earlier: Orbit rename, per-project folders, theme colors, expanded export menu, two-planet logo.
 
-- Frame rate: Auto always renders at the timeline rate. A saved "Match source" setting falls back to Auto. A render whose frame count or rate is wrong is deleted and stops the export.

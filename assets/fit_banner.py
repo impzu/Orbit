@@ -8,7 +8,7 @@ W, H = map(int, re.search(r'viewBox="0 0 (\d+) (\d+)"', src).groups())
 bare = src.replace(f'<rect width="{W}" height="{H}" fill="#110d24"/>', '')
 def shot(b, svg, w, h, clear=False):
     pg = b.new_page(viewport={'width': w, 'height': h})
-    pg.set_content('<style>body{margin:0}svg{width:%dpx;height:%dpx;display:block}</style>' % (w, h) + svg)
+    pg.set_content('<style>body{margin:0;background:#110d24}svg{width:%dpx;height:%dpx;display:block}</style>' % (w, h) + svg)
     data = pg.screenshot(omit_background=clear); pg.close()
     return Image.open(io.BytesIO(data))
 def bbox(im): return im.getchannel('A').point(lambda a: 255 if a > 20 else 0).getbbox()
