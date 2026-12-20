@@ -228,15 +228,18 @@ def step(**now):
     STATE.update(now)
     text = now.get("step")
     if text and STEP_LOG["log"] and text != STEP_LOG["last"]:
-        STEP_LOG["last"] = text
-        STEP_LOG["log"]("... " + text)
+        spent = time.time() - STEP_LOG.get("at", time.time())
+        # the time since the last step is what that step took, so slow ones show up in the log
+        note = "   (the step before took %.1fs)" % spent if spent >= 1.0 and STEP_LOG["last"] else ""
+        STEP_LOG["last"], STEP_LOG["at"] = text, time.time()
+        STEP_LOG["log"]("... " + text + note)
 
 
 def timed(name, action, log):
     """Run an action with Started and Finished (or Stopped) lines and the time it took."""
     began = time.time()
     write_log("-" * 20 + " " + name + " " + "-" * 20)   # a marker in orbit_log.txt for each action
-    STEP_LOG["log"], STEP_LOG["last"] = log, ""
+    STEP_LOG["log"], STEP_LOG["last"], STEP_LOG["at"] = log, "", time.time()
     log("Started: %s at %s" % (name, time.strftime("%H:%M:%S")))
     ok = False
     try:
