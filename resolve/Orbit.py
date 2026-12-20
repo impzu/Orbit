@@ -17,7 +17,7 @@ EXPORT_DEFAULTS = {"resolution": "Match source", "customSize": "", "frameRate": 
 VIDEO_OPTIONS = [  # (key, label, choices or None for a text box, hint)
     ("resolution", "Resolution", ["Match source", "Match timeline", "Custom"], ""),
     ("customSize", "Custom size", None, "width x height, such as 3840x2160. Used when Resolution is Custom."),
-    ("frameRate", "Frame rate", ["Auto", "Match source", "Custom"], "Auto leaves it to Resolve (the timeline rate)."),
+    ("frameRate", "Frame rate", ["Auto", "Match source", "Custom"], "Auto renders at the timeline rate, so every frame lines up with Premiere. Other choices change the frame count."),
     ("customRate", "Custom frame rate", None, "such as 23.976 or 24. Used when Frame rate is Custom."),
     ("quality", "Quality", ["Auto", "Least", "Low", "Medium", "High", "Best", "Bitrate"], "Auto follows the preset."),
     ("bitrate", "Bitrate (kbps)", None, "Used when Quality is Bitrate. H.264 and H.265 only."),
@@ -123,6 +123,11 @@ def graded_folder(cfg, manifest_path):
     if os.path.basename(folder).lower() == "xml":  # <project>\orbit\xml, with graded beside it
         return os.path.join(os.path.dirname(folder), "graded")
     return os.path.join(folder, "GRADED")  # Premiere was given its own XML folder
+
+
+def timeline_rate(tl):
+    """The timeline's frame rate as Resolve writes it (23.976, 24, 29.97 ...)."""
+    return float(str(tl.GetSetting("timelineFrameRate")).split()[0])
 
 
 def timeline_fps(tl):
@@ -280,58 +285,6 @@ def remove_empty_tracks(tl):
             if tl.GetTrackCount(kind) > 1 and not (tl.GetItemListInTrack(kind, t) or []):
                 removed += bool(tl.DeleteTrack(kind, t))
     return removed
-
-
-def project_timelines(project):
-    return [project.GetTimelineByIndex(i) for i in range(1, int(project.GetTimelineCount() or 0) + 1)]
-
-
-def copy_grades(resolve, cfg, log, source_name):
-    """Copy every clip's grade from an older relayered timeline to the current one, matching clips by the id Relayer gave them."""
-    step(action="Copy grades", step="checking the timelines", clip="", file="", frames="", preset="", detail="")
-    project = resolve.GetProjectManager().GetCurrentProject()
-    dst = project.GetCurrentTimeline()
-    if not dst:
-        raise RuntimeError("Open the new relayered timeline first. Grades are copied into the timeline that is open.")
-    src = next((t for t in project_timelines(project) if t and t.GetName() == source_name), None)
-    if not src:
-        raise RuntimeError("Pick the timeline to copy grades from, in the list next to the Copy grades button.")
-    if src.GetUniqueId() == dst.GetUniqueId():
-        raise RuntimeError("Open the new timeline, and pick a different one to copy from.")
-    step(timeline=dst.GetName())
-    known = {}
-    for _, it in items(src, "video"):
-        data = clip_id(it)
-        if data:
-            known.setdefault(data["id"], it)
-    if not known:
-        raise RuntimeError("'%s' has no Orbit clips. Pick a timeline that Relayer made." % source_name)
-    page = resolve.GetCurrentPage()
-    resolve.OpenPage("color")    # grades can only be copied on the Color page
-    copied, missing, failed = 0, [], []
-    try:
-        for _, it in items(dst, "video"):
-            data = clip_id(it)
-            if not data:
-                continue
-            step(step="copying grades", clip=it.GetName())
-            old = known.get(data["id"])
-            if old is None:
-                missing.append(it.GetName())
-            elif old.CopyGrades([it]):
-                copied += 1
-            else:
-                failed.append(it.GetName())
-    finally:
-        resolve.OpenPage(page)
-    total = copied + len(missing) + len(failed)
-    log("Copied grades on %d of %d clips from '%s'." % (copied, total, source_name))
-    if missing:
-        log("Not in the old timeline (a different cut, or a clip you trimmed since), so not graded: %s" % ", ".join(missing))
-    if failed:
-        log("Resolve refused to copy: %s" % ", ".join(failed))
-        if not copied:
-            log("Resolve may only copy grades between clips of the open timeline. Tell the developer this happened.")
 
 
 def relayer(resolve, cfg, log):
@@ -745,6 +698,25 @@ def show_in_media_pool(project, paths, notes, log):
         if note:
             item.SetMetadata({"Comments": note})
     pool.SetCurrentFolder(previous)
+    return added or []
+
+
+def check_render(item, frames, rate):
+    """Compare the finished file with what the clip should be. Returns a list of problems."""
+    problems = []
+    try:
+        got = int(float(str(item.GetClipProperty("Frames")).strip()))
+        if got != frames:
+            problems.append("has %d frames, expected %d" % (got, frames))
+    except (TypeError, ValueError):
+        problems.append("Resolve could not read its frame count")
+    try:
+        got_rate = float(str(item.GetClipProperty("FPS")).split()[0])
+        if abs(got_rate - rate) > 0.01:
+            problems.append("is %s fps, the timeline is %s fps" % (got_rate, rate))
+    except (TypeError, ValueError, IndexError):
+        problems.append("Resolve could not read its frame rate")
+    return problems
 
 
 class NoSource:
@@ -791,13 +763,17 @@ def export_options(opts, mpi, tl, size, sound, picture, has_audio):
         if not found:
             raise RuntimeError("Custom size must look like 3840x2160.")
         size = (int(found.group(1)), int(found.group(2)))
-    if o["frameRate"] == "Match source":
+    if o["frameRate"] == "Auto":
+        # Never leave it to Resolve: it keeps whatever rate the Deliver page used last (often the
+        # source's 29.97), which resamples a 23.976 timeline and breaks the frame counts.
+        picture["FrameRate"] = timeline_rate(tl)
+    elif o["frameRate"] == "Match source":
         rate = str(mpi.GetClipProperty("FPS") or "").strip()
         if rate:
             picture["FrameRate"] = number(rate, "The source frame rate")
     elif o["frameRate"] == "Custom":
         picture["FrameRate"] = number(o["customRate"], "Custom frame rate")
-    if "FrameRate" in picture:
+    if "FrameRate" in picture and o["frameRate"] != "Auto":
         chosen.add("FrameRate")
     if o["quality"] == "Bitrate":
         picture["VideoQuality"] = int(number(o["bitrate"], "Bitrate"))
@@ -864,6 +840,8 @@ def apply_settings(project, tl, needed, size, audio, video, name, log, chosen=()
             log("CHECK AUDIO: %s - Resolve refused %s." % (name, ", ".join(refused)))
 
     for key, value in video.items():
+        if key == "FrameRate" and key not in chosen and not put({key: value}):
+            raise RuntimeError("Resolve refused the frame rate %s for %s. Exporting at another rate would shift every frame." % (value, name))
         if put({key: value}) or (key == "VideoQuality" and key not in chosen and value != "Best" and put({key: "Best"})):
             continue
         if refused is not None:
@@ -898,6 +876,16 @@ def export_clips(resolve, cfg, log):
         raise RuntimeError("No relayered clips found. Run Relayer first.")
     jobs.sort(key=lambda j: (int(j[1].GetStart()), j[0]))  # in the order they play
     total = len(jobs)
+    # Each render covers exactly one clip's frames. Two clips on one track must never share a frame,
+    # or a render would hold part of its neighbour.
+    plan = {info["id"]: (int(it.GetStart()), int(it.GetEnd())) for _, it, info in jobs}
+    for (ta, ia, a), (tb, ib, b) in zip(jobs, jobs[1:]):
+        if ta == tb and plan[a["id"]][1] > plan[b["id"]][0]:
+            raise RuntimeError("%s (frames %d-%d) overlaps %s (frames %d-%d) on track %d. Run Relayer again on a fresh copy, then export." % (
+                by_id[a["id"]]["label"], plan[a["id"]][0], plan[a["id"]][1], by_id[b["id"]]["label"],
+                plan[b["id"]][0], plan[b["id"]][1], ta))
+    log("Export plan: %d clips, timeline %s fps, frames %d to %d." % (
+        total, timeline_rate(tl), min(v[0] for v in plan.values()), max(v[1] for v in plan.values()) - 1))
     # Check every clip can be encoded before rendering any of them.
     presets = [effective_preset(cfg["preset"], source_of(it)) for _, it, _ in jobs]
     formats = [pick_format(project, p, source_of(it)) for p, (_, it, _) in zip(presets, jobs)]
@@ -916,7 +904,7 @@ def export_clips(resolve, cfg, log):
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
     done = 0
-    rendered, notes, switched, refused = [], {}, [], {}
+    rendered, notes, switched, refused, suspect = [], {}, [], {}, []
     failed, failed_in_row = [], 0
     try:
         for n, ((track, it, info), (fmt, codec, ext), preset) in enumerate(zip(jobs, formats, presets), 1):
@@ -924,6 +912,9 @@ def export_clips(resolve, cfg, log):
             try:
                 clip = by_id[info["id"]]
                 start, end = int(it.GetStart()), int(it.GetEnd())
+                if (start, end) != plan[info["id"]]:
+                    raise RuntimeError("The timeline changed during the export: %s was frames %d-%d and is now %d-%d. Do not edit the timeline while Orbit exports." % (
+                        clip["label"], plan[info["id"]][0], plan[info["id"]][1], start, end))
                 step(action="Export", step="starting", clip=clip["label"], file=media_path(it) or "(nest or multicam)",
                      frames="timeline %d-%d, source %s-%s" % (start, end, it.GetSourceStartFrame(), it.GetSourceEndFrame()),
                      preset="%s (%s / %s)" % (preset, fmt, codec), detail="")
@@ -989,11 +980,22 @@ def export_clips(resolve, cfg, log):
                     raise RuntimeError("Resolve reported success but %s.%s is not in the GRADED folder." % (name, ext))
                 if alpha:
                     project.SetRenderSettings({"ExportAlpha": False})  # or it carries to the next clip
+                step(step="checking the finished file")
+                note = "disabled(%s)" % clip["disabled"] if clip.get("disabled") else None
+                added = show_in_media_pool(project, [target], {base(name + "." + ext): note} if note else {}, log)
+                problems = check_render(added[0], end - start, timeline_rate(tl)) if added else []
+                if problems and not (chosen & {"FrameRate"}):
+                    suspect.append(clip["label"])
+                    log("CHECK RENDER [%d/%d]: %s %s. Frames %d-%d of the timeline, file %s." % (
+                        n, total, name, "; ".join(problems), start, end - 1, target))
+                elif problems:
+                    log("Note: %s %s (you chose a different frame rate)." % (name, "; ".join(problems)))
                 sidecar = {"id": info["id"], "version": version, "file": name + "." + ext, "fps": fps,
                            "headFrames": info["head"], "tailFrames": info["tail"], "handleFrames": info["handle"],
                            "bodyFrames": end - start - info["head"] - info["tail"], "totalFrames": end - start,
                            "source": clip["path"], "sourceStartFrame": it.GetSourceStartFrame(),
-                           "sourceEndFrame": it.GetSourceEndFrame(), "hasAudio": bool(audio_tracks), "disabled": clip.get("disabled", "")}
+                           "sourceEndFrame": it.GetSourceEndFrame(), "hasAudio": bool(audio_tracks), "disabled": clip.get("disabled", ""),
+                           "verified": bool(added) and not problems}
                 with open(os.path.join(folder, name + ".orbit.json"), "w", encoding="utf-8") as f:
                     json.dump(sidecar, f, indent=2)
                 done += 1
@@ -1022,9 +1024,11 @@ def export_clips(resolve, cfg, log):
             tl.SetTrackEnable(kind, i, state)
     for what, names in refused.items():
         log("Note: Resolve used its own setting instead of %s for %d clips." % (what, len(names)))
-    if rendered:
-        show_in_media_pool(project, rendered, notes, log)
     log("Done. %d clips exported to %s" % (done, folder))
+    if rendered:
+        log("Every file was checked against its clip: %d of %d have the exact frame count and rate." % (done - len(suspect), done))
+    if suspect:
+        log("CHECK THESE RENDERS (%d): %s" % (len(suspect), ", ".join(suspect)))
     if failed:
         log("NOT EXPORTED (%d): %s" % (len(failed), ", ".join(failed)))
 
@@ -1033,7 +1037,7 @@ THEMES = [("Violet", "#7b8cff"), ("Pink", "#ff6b8a"), ("Blood red", "#e5383b"), 
           ("Gold", "#f2c14e"), ("Green", "#9bd65b"), ("Teal", "#3fd0a4"), ("Blue", "#4cc2ff"), ("Purple", "#c18cff")]
 
 
-ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "saveAudio", "clearLog", "copyGrades")
+ACTIONS = ("importXml", "relayer", "export", "save", "saveVideo", "saveAudio", "clearLog")
 BUTTON = "QPushButton { background: ACCENT; border: 1px solid ACCENT; border-radius: 4px; padding: 7px 14px; color: INK; font-weight: bold; }"
 
 
@@ -1112,8 +1116,7 @@ def main(resolve, fusion, bmd):
                     button("importXml", "Import XML"),
                     text("<b>2. Relayer</b>  Puts every clip on V1 and A1 with its handles and a gap, on a copy of the timeline."),
                     button("relayer", "Relayer"),
-                    text("<b>3. Grade</b>  Grade the relayered timeline shot by shot. Starting over? Copy the grades from an older relayered timeline with the same clips."),
-                    ui.HGroup({"Weight": 0}, [ui.ComboBox({"ID": "copyFrom", "Weight": 1}), button("copyGrades", "Copy grades")]),
+                    text("<b>3. Grade</b>  Grade the relayered timeline shot by shot."),
                     text("<b>4. Export</b>  Renders every clip on its own into the GRADED folder."),
                     button("export", "Export graded clips"),
                     # The log lives on this page so it fills all the space under the buttons.
@@ -1205,21 +1208,6 @@ def main(resolve, fusion, bmd):
             apply_theme(THEMES[i][1])
         label_theme(ui_items["theme"].Text)
 
-    def refresh_timelines():
-        """List the project's other timelines next to the Copy grades button, newest last and picked."""
-        try:
-            project = resolve.GetProjectManager().GetCurrentProject()
-            current = project.GetCurrentTimeline()
-            names = [t.GetName() for t in project_timelines(project) if t and (not current or t.GetUniqueId() != current.GetUniqueId())]
-            keep = ui_items["copyFrom"].CurrentText
-            ui_items["copyFrom"].Clear()
-            for n in names:
-                ui_items["copyFrom"].AddItem(n)
-            if names:
-                ui_items["copyFrom"].CurrentText = keep if keep in names else names[-1]
-        except Exception:
-            pass
-
     def run(fn, name="Save settings"):
         def handler(ev):
             ui_items["log"].PlainText = ""
@@ -1228,7 +1216,6 @@ def main(resolve, fusion, bmd):
                 timed(name, (lambda: fn(resolve, cfg, log)) if fn else (lambda: log("Settings saved.")), log)
             except Exception as exc:
                 log("STOPPED: %s" % describe(exc, resolve, cfg))
-            refresh_timelines()
         return handler
 
     def browse(key):
@@ -1241,7 +1228,6 @@ def main(resolve, fusion, bmd):
 
     def switch(ev):
         ui_items["stack"].CurrentIndex = ev["Index"]
-        refresh_timelines()
         show_defaults()
 
     def preset_changed(ev):
@@ -1272,7 +1258,6 @@ def main(resolve, fusion, bmd):
     win.On.export.Clicked = run(export_clips, "Export graded clips")
     win.On.save.Clicked = run(None)
     win.On.clearLog.Clicked = run(clear_log, "Clear log")
-    win.On.copyGrades.Clicked = run(lambda r, c, l: copy_grades(r, c, l, ui_items["copyFrom"].CurrentText), "Copy grades")
     win.On.saveVideo.Clicked = run(None)
     win.On.saveAudio.Clicked = run(None)
     win.On.resetVideo.Clicked = reset(VIDEO_OPTIONS)
@@ -1307,7 +1292,6 @@ def main(resolve, fusion, bmd):
     win.On.importXml.Clicked = pick_xml
     apply_theme(cfg["theme"])
     show_defaults()
-    refresh_timelines()
     write_log("=" * 20 + " Resolve panel opened (Orbit %s) " % VERSION + "=" * 20)
     win.Show()
     disp.RunLoop()

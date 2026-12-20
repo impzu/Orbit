@@ -36,7 +36,7 @@ class TL:
         l=[x for x in s.items[k] if x.track==i]
         for a in l:
             for b in l:
-                assert a is b or a.GetEnd()<=b.start or b.GetEnd()<=a.start, "overlap"
+                assert getattr(s,"allow_overlap",False) or a is b or a.GetEnd()<=b.start or b.GetEnd()<=a.start, "overlap"
         return l
     def AddTrack(s,k,sub=None): s.n[k]+=1; s.sub[(k,s.n[k])]=sub or "stereo"; return True
     def GetTrackSubType(s,k,i): return s.sub.get((k,i),"stereo")
@@ -56,6 +56,7 @@ class TL:
     def GetIsTrackEnabled(s,k,i): return s.en.get((k,i),True)
     def SetTrackEnable(s,k,i,v): s.en[(k,i)]=v
 NOTES={}
+FILE={"frames":None,"fps":"23.976"}
 class Pool:
     def GetRootFolder(s): return s
     def GetCurrentFolder(s): return s
@@ -63,7 +64,7 @@ class Pool:
     def AddSubFolder(s,r,n): return s
     def SetCurrentFolder(s,f): return True
     def ImportMedia(s,p):
-        out=[MPI(x) for x in p]
+        out=[MPI(x, Frames=str(FILE["frames"]), FPS=FILE["fps"]) for x in p]
         for o in out: o.SetMetadata=lambda d,o=o: NOTES.__setitem__(os.path.basename(o.p['File Path']),d['Comments'])
         return out
 class Proj:
@@ -80,7 +81,9 @@ class Proj:
         if any(f(st) for f in getattr(s,"refuse",[])): return False
         s.last.update(st); return True
     def AddRenderJob(s): s.renders.append((dict(s.last), {k for k,v in s.tl.en.items() if v is False})); return "j"
-    def StartRendering(s,j,i): open(os.path.join(s.last["TargetDir"], s.last["CustomName"]+".mov"),"w").close(); return True
+    def StartRendering(s,j,i):
+        FILE["frames"]=s.last["MarkOut"]-s.last["MarkIn"]+1 if FILE.get("force") is None else FILE["force"]
+        open(os.path.join(s.last["TargetDir"], s.last["CustomName"]+".mov"),"w").close(); return True
     def GetMediaPool(s): return Pool()
     def IsRenderingInProgress(s): return False
     def GetRenderJobStatus(s,j): return {"JobStatus":"Complete"}
@@ -208,12 +211,12 @@ assert sum(bool(x[0].get("ExportAlpha")) and x[0].get("AlphaMode")==1 for x in p
 assert m.effective_preset("Original",MPI("/m/dalg_logo.png"))=="ProRes 4444"
 # Video and Audio tab options
 class TLs:
-    def GetSetting(s,k): return {"timelineResolutionWidth":"3840","timelineResolutionHeight":"2160"}[k]
+    def GetSetting(s,k): return {"timelineResolutionWidth":"3840","timelineResolutionHeight":"2160","timelineFrameRate":"23.976"}[k]
 class MP:
     def GetClipProperty(s,k): return {"FPS":"29.97"}.get(k,"")
 base_pic={"VideoQuality":"Best"}
 r=m.export_options(None,MP(),TLs(),(1920,1080),{"AudioBitDepth":32},dict(base_pic),True)
-assert r[0]==(1920,1080) and r[1]=={"AudioBitDepth":32} and r[2]==base_pic and r[3] is True and r[4]==set(), r   # defaults change nothing
+assert r[0]==(1920,1080) and r[1]=={"AudioBitDepth":32} and r[2]==dict(base_pic,FrameRate=23.976) and r[3] is True and r[4]==set(), r   # defaults only pin the timeline rate
 o=dict(m.EXPORT_DEFAULTS,resolution="Match timeline",frameRate="Match source",quality="Bitrate",bitrate="45000",profile="Main10",multipass=True,network=True,alpha="Always",colorSpace="Same as Project",audioCodec="aac",bitDepth="24",sampleRate="48000")
 size,snd,pic,ea,ch=m.export_options(o,MP(),TLs(),(1920,1080),{"AudioBitDepth":32},{"VideoQuality":"Best"},True)
 assert size==(3840,2160) and pic["FrameRate"]==29.97 and pic["VideoQuality"]==45000 and pic["EncodingProfile"]=="Main10" and pic["MultiPassEncode"] and pic["NetworkOptimization"] and pic["ExportAlpha"] and pic["ColorSpaceTag"]=="Same as Project" and snd=={"AudioBitDepth":24,"AudioCodec":"aac","AudioSampleRate":48000}, (size,snd,pic)
@@ -223,7 +226,7 @@ for bad in (dict(resolution="Custom",customSize="big"),dict(frameRate="Custom",c
     try: m.export_options(dict(m.EXPORT_DEFAULTS,**bad),MP(),TLs(),None,{},{},True); raise SystemExit("accepted "+str(bad))
     except RuntimeError: pass
 assert m.export_options(dict(m.EXPORT_DEFAULTS,exportAudio=False),MP(),TLs(),None,{"x":1},{},True)[1:4:2]==({},False)
-assert m.export_options(dict(m.EXPORT_DEFAULTS,alpha="Never"),MP(),TLs(),None,{},{"ExportAlpha":True,"AlphaMode":1},True)[2]=={"ExportAlpha":False}
+assert m.export_options(dict(m.EXPORT_DEFAULTS,alpha="Never"),MP(),TLs(),None,{},{"ExportAlpha":True,"AlphaMode":1},True)[2]=={"ExportAlpha":False,"FrameRate":23.976}
 # saved options survive a reload and unknown keys do not break it
 m.CONFIG=os.path.join(tempfile.mkdtemp(),"c.json"); c=dict(m.DEFAULTS); c["export"]=dict(m.EXPORT_DEFAULTS,quality="High"); m.save_config(c)
 assert m.load_config()["export"]["quality"]=="High" and m.load_config()["export"]["profile"]=="Auto"
@@ -231,6 +234,23 @@ assert m.load_config()["export"]["quality"]=="High" and m.load_config()["export"
 msgs=[]; cfg2=dict(cfg,export=dict(m.EXPORT_DEFAULTS,quality="Medium",frameRate="Custom",customRate="23.976",bitDepth="24")); p.refuse=[]
 m.export_clips(R(p),cfg2,msgs.append)
 last=p.renders[-1][0]; assert last["VideoQuality"]=="Medium" and last["FrameRate"]==23.976 and last["AudioBitDepth"]==24, last
+# every render must be the timeline rate, and its frame count is checked after the render
+assert all(r[0]["FrameRate"]==23.976 for r in p.renders), [r[0].get("FrameRate") for r in p.renders]
+assert all(r[0]["MarkOut"]-r[0]["MarkIn"]+1 == next(x.dur for x in v if x.start==r[0]["MarkIn"]) for r in p.renders[-3:]), "range must be exactly the clip"
+msgs=[]; p.refuse=[]; FILE["force"]=999; m.export_clips(R(p),cfg,msgs.append); FILE["force"]=None
+assert any("CHECK RENDER" in x and "has 999 frames" in x for x in msgs) and any("CHECK THESE RENDERS (3)" in x for x in msgs), msgs
+msgs=[]; FILE["fps"]="29.97"; m.export_clips(R(p),cfg,msgs.append); FILE["fps"]="23.976"
+assert any("29.97 fps, the timeline is 23.976" in x for x in msgs), msgs
+msgs=[]; m.export_clips(R(p),cfg,msgs.append)
+assert any("have the exact frame count and rate" in x and "3 of 3" in x for x in msgs), msgs
+# Resolve refusing the timeline rate stops the clip instead of rendering at the wrong rate
+p.refuse=[lambda st: "FrameRate" in st]; msgs=[]; m.export_clips(R(p),cfg,msgs.append); p.refuse=[]
+assert any("refused the frame rate" in x for x in msgs) and not any("Done. 3 clips" in x for x in msgs), msgs
+# overlapping clips on one track are refused before anything renders
+was=v[1].start; v[1].start=v[0].start+10; tl.allow_overlap=True; n0=len(p.renders); msgs=[]
+try: m.export_clips(R(p),cfg,msgs.append); assert False
+except RuntimeError as e: assert "overlaps" in str(e), e
+assert len(p.renders)==n0; v[1].start=was; tl.allow_overlap=False
 print("RESOLVE OK")
 
 # build the whole window against a stand-in UIManager, so every ID the code touches exists
@@ -336,37 +356,3 @@ def flaky(folder,key):
 m.next_version=flaky; msgs=[]; m.export_clips(R(p),cfg,msgs.append); m.next_version=orig
 assert any("Boom: pretend crash" in x and "at Orbit.py line" in x for x in msgs) and any("Done. 2 clips" in x for x in msgs), msgs
 print("CONTEXT OK")
-
-# ---- Copy grades: clips are matched by the id Relayer gave them ----
-class GItem(Item):
-    def __init__(s, path, uid, cid):
-        Item.__init__(s, path, 0, 10, 0, 0); s.uid = uid; s.copied_to = []
-        if cid: s.marks = {1: {"customData": m.MARK + json.dumps({"id": cid})}}
-    def CopyGrades(s, targets): s.copied_to += [t.uid for t in targets]; return True
-class GTl:
-    def __init__(s, name, its): s.name = name; s.its = its
-    def GetName(s): return s.name
-    def GetUniqueId(s): return s.name
-    def GetTrackCount(s, kind): return 1 if kind == "video" else 0
-    def GetItemListInTrack(s, kind, i): return s.its
-class GProj:
-    def __init__(s, tls, cur): s.tls = tls; s.cur = cur
-    def GetTimelineCount(s): return len(s.tls)
-    def GetTimelineByIndex(s, i): return s.tls[i - 1]
-    def GetCurrentTimeline(s): return s.cur
-class GRes:
-    def __init__(s, proj): s.proj = proj; s.pages = []
-    def GetProjectManager(s): return type("PM", (), {"GetCurrentProject": lambda self: s.proj})()
-    def GetCurrentPage(s): return "edit"
-    def OpenPage(s, p): s.pages.append(p)
-old = GTl("old_relayered", [GItem("a.mov", "o1", "A|1"), GItem("b.mov", "o2", "B|1"), GItem("c.mov", "o3", None)])
-new = GTl("new_relayered", [GItem("a.mov", "n1", "A|1"), GItem("b.mov", "n2", "B|2"), GItem("d.mov", "n3", None)])
-res = GRes(GProj([old, new], new)); out = []
-m.copy_grades(res, {}, out.append, "old_relayered")
-assert old.its[0].copied_to == ["n1"] and old.its[1].copied_to == [], (old.its[0].copied_to, old.its[1].copied_to)
-assert res.pages == ["color", "edit"], res.pages
-assert "Copied grades on 1 of 2 clips" in out[0] and "b.mov" in out[1], out
-try:
-    m.copy_grades(res, {}, out.append, "new_relayered"); assert False
-except RuntimeError: pass
-print("COPY GRADES OK")

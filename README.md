@@ -27,9 +27,7 @@ again. Orbit automates those steps.
    before and after each clip, and spaces the clips out so the handles never touch. Every picture is on V1 and
    every sound on A1 (or one track more only when a clip has two separate audio pieces), in a flat line. Clips
    that are not part of the Premiere export are removed. Everything is switched on, so you can grade it all.
-4. **Grade** each shot, including disabled ones. If you start the round trip again from the same cut, press
-   **Copy grades** (Resolve, Main tab) with the older relayered timeline picked: every clip that is still in the
-   cut gets its grade back, matched by clip. Clips that changed are listed so you can grade them again.
+4. **Grade** each shot, including disabled ones.
 5. **Resolve: Export graded clips.** Every clip is rendered on its own, with its own audio at 32-bit float.
 6. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
    (a timeline inside a clip) named `NEST_<clip>`, placed in an `ORBIT/NESTS` bin (graded files go in `ORBIT/GRADED`) with the original's label color and
