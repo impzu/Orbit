@@ -49,3 +49,20 @@ User asked for five things. Say "continue from PROGRESS.md" to resume.
 3. **Expand the Resolve export menu** with fine-tune controls (keep the presets): codec/profile, quality or bitrate, resolution, frame rate, audio codec/bit depth/sample rate, alpha, hardware encode, etc. Add to the Settings tab; store in orbit_resolve.json; apply in `apply_settings`.
 4. **Logo: two planets.** Keep the rocket and trail. One planet for the Premiere side, one for the Resolve side. Do NOT redraw the real Adobe or Blackmagic logos; make two original planets (distinct colors/bands, no "Pr" lettering) and say so once. Update assets/make_logo.py, banner, Resolve banner.png, README images.
 5. User said thanks; reply warmly and briefly.
+
+
+## MAJOR REVISION (requested 2026-12-20) - resume from here
+Design agreed with the user:
+- XML for Resolve is already FLAT: every kept video clip on V1 one after another (original speed, no effects, all enabled), its linked audio beside it, unlinked audio dropped. Manifest gets `flatStart` (frames) per clip; Resolve matches on it.
+- Resolve Relayer: every clip on V1 and its audio on A1 (first track of each audio type), handles added, a gap between clips (Settings > Gap between clips, default 1 s). No track-by-track logic. Everything is enabled in Resolve; the disabled(A|V|A&V) note stays in the manifest and sidecar.
+- Speed and reverse are dropped for Resolve and re-applied in Premiere by baking them into the graded file with ffmpeg (Premiere has no script call to set clip speed).
+- Premiere nest: only the specified clip's video and audio. Build with createSubsequence, then prune everything else. Audio: linked audio; if unsynced, move it in line with the video timecode; if missing, rebuild it from the source in the nest. Option: use the original clip's audio instead of Resolve's.
+- Any STOPPED/FAILED line carries step, clip, file, frames, settings and the underlying error.
+- Export order by timeline time with an "n of N" counter.
+- Last step: rescan every file for timecode, 23.976 vs 24, and speed errors.
+
+Checklist:
+- [ ] Stage 1: xmlclean.js flat XML + original speed + all enabled; main.js manifest flatStart
+- [ ] Stage 2: Resolve flat Relayer, match by flatStart, gap setting, export order + counter, full-context errors, remove speed/black warnings
+- [ ] Stage 3: Premiere nest (single clip, audio relink/rebuild, original-audio option), speed/reverse bake in handles.js
+- [ ] Stage 4: error context in Premiere, README, tests, rescan, push
