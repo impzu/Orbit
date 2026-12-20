@@ -776,7 +776,60 @@ def marked_range(tl):
     return first, last
 
 
+class CallStats:
+    """Where an export's time went: Resolve calls, waiting for renders, writing the log, and everything else."""
+
+    def __init__(self):
+        self.began = time.time()
+        self.calls = {}      # name -> [count, seconds]
+        self.rendering = 0.0
+
+    def add(self, name, took):
+        slot = self.calls.setdefault(name, [0, 0.0])
+        slot[0] += 1
+        slot[1] += took
+
+    def report(self):
+        total = time.time() - self.began
+        in_calls = sum(v[1] for k, v in self.calls.items() if k != "log lines")
+        logs = self.calls.get("log lines", [0, 0.0])
+        other = max(0.0, total - in_calls - self.rendering - logs[1])
+        slowest = sorted(((v[1], k, v[0]) for k, v in self.calls.items() if k != "log lines"), reverse=True)[:8]
+        lines = ["Time: %.0fs in all. %.0fs rendering, %.0fs in %d Resolve calls, %.0fs writing %d log lines, %.0fs elsewhere in Orbit." % (
+            total, self.rendering, in_calls, sum(v[0] for k, v in self.calls.items() if k != "log lines"), logs[1], logs[0], other)]
+        lines.append("Slowest Resolve calls: " + "; ".join("%s %d x, %.1fs" % (k, n, t) for t, k, n in slowest))
+        return "\n".join(lines)
+
+
+class Timed:
+    """Wraps a Resolve object and adds up how long each of its methods takes."""
+
+    def __init__(self, obj, stats, prefix):
+        self.__dict__.update(_obj=obj, _stats=stats, _prefix=prefix)
+
+    def __getattr__(self, name):
+        attr = getattr(self._obj, name)
+        if not callable(attr):
+            return attr
+        stats, label = self._stats, self._prefix + name
+
+        def call(*args, **kwargs):
+            began = time.time()
+            try:
+                return attr(*args, **kwargs)
+            finally:
+                stats.add(label, time.time() - began)
+        return call
+
+
 def export_clips(resolve, cfg, log, selected=False):
+    stats = CallStats()
+    show_line = log
+
+    def log(msg):   # counts the time each log line takes
+        began = time.time()
+        show_line(msg)
+        stats.add("log lines", time.time() - began)
     step(action="Export", step="reading the relayered timeline", clip="", file="", frames="", preset="", detail="")
     project = resolve.GetProjectManager().GetCurrentProject()
     tl = project.GetCurrentTimeline()
@@ -834,6 +887,8 @@ def export_clips(resolve, cfg, log, selected=False):
     os.makedirs(folder, exist_ok=True)
     write_last(graded=folder, gradedRoot=root, xml=os.path.dirname(manifest_path))
     log("Graded folder: %s\nThis export: %s" % (root, folder))
+    project, tl = Timed(project, stats, "project."), Timed(tl, stats, "timeline.")
+    step(step="reading the track states")
     counts = {k: tl.GetTrackCount(k) for k in ("video", "audio")}   # restored afterwards
     enabled = {(k, i): tl.GetIsTrackEnabled(k, i) for k in counts for i in range(1, counts[k] + 1)}
     project.SetCurrentRenderMode(1)  # single clip
@@ -841,6 +896,7 @@ def export_clips(resolve, cfg, log, selected=False):
     versions = version_table_fast(root, by_id, cfg["template"], manifest.get("timeline", ""))   # read once; updated per clip
     step(step="starting the first clip", detail="")
     track_now = {}
+    last_format = None
     done = 0
     rendered, notes, switched, refused, suspect = [], {}, [], {}, []
     failed, failed_in_row = [], 0
@@ -849,6 +905,7 @@ def export_clips(resolve, cfg, log, selected=False):
             target = None
             try:
                 clip = by_id[info["id"]]
+                it = Timed(it, stats, "clip.")
                 start, end = int(it.GetStart()), int(it.GetEnd())
                 if (start, end) != plan[info["id"]]:
                     raise RuntimeError("The timeline changed during the export: %s was frames %d-%d and is now %d-%d. Do not edit the timeline while Orbit exports." % (
@@ -872,10 +929,13 @@ def export_clips(resolve, cfg, log, selected=False):
                 if os.path.exists(os.path.join(folder, name + "." + ext)):
                     raise RuntimeError("%s.%s already exists. Keep {name} and {version} in the naming template." % (name, ext))
 
-                mpi = source_of(it)
+                mpi = Timed(source_of(it), stats, "media.")
                 step(step="setting the render format", detail="file name %s.%s in %s" % (name, ext, folder))
-                if not project.SetCurrentRenderFormatAndCodec(fmt, codec):
-                    raise RuntimeError("Resolve rejected format %s / %s." % (fmt, codec))
+                if last_format != (fmt, codec):   # most clips share one format, so set it only when it changes
+                    last_format = None
+                    if not project.SetCurrentRenderFormatAndCodec(fmt, codec):
+                        raise RuntimeError("Resolve rejected format %s / %s." % (fmt, codec))
+                    last_format = (fmt, codec)
                 target = os.path.join(folder, name + "." + ext)
                 needed = {"SelectAllFrames": False, "MarkIn": start, "MarkOut": end - 1,
                           "TargetDir": folder, "CustomName": name, "ExportVideo": True, "ExportAudio": False}
@@ -902,11 +962,13 @@ def export_clips(resolve, cfg, log, selected=False):
                     raise RuntimeError("Could not start the render for %s." % name)
                 step(step="rendering")
                 log("[%d/%d] Rendering %s ..." % (n, total, name))
+                waited = time.time()
                 while project.IsRenderingInProgress():
                     if CANCEL.is_set():
                         project.StopRendering()
                         check_cancel()
                     time.sleep(0.5)
+                stats.rendering += time.time() - waited
                 check_cancel()
                 status = project.GetRenderJobStatus(job) or {}
                 if status.get("JobStatus") != "Complete":
@@ -968,6 +1030,7 @@ def export_clips(resolve, cfg, log, selected=False):
             os.rmdir(folder)   # only succeeds when nothing was exported into it
         except OSError:
             pass
+        log(stats.report())   # also after a stop or a failure, so a slow run explains itself
     for what, names in refused.items():
         log("Note: Resolve used its own setting instead of %s for %d clips." % (what, len(names)))
     log("Done. %d clips exported to %s" % (done, folder))

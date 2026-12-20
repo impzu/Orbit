@@ -253,6 +253,8 @@ assert any("29.97 fps, the timeline is 23.976" in x for x in msgs) and len(p.ren
 
 msgs=[]; m.export_clips(R(p),cfg,msgs.append)
 assert any("have the exact frame count and rate" in x and "3 of 3" in x for x in msgs), msgs
+rep_=[x for x in msgs if x.startswith("Time: ")]; assert rep_ and "Slowest Resolve calls:" in "\n".join(msgs) and "project.SetRenderSettings" in "\n".join(msgs), msgs
+n_fmt=sum(1 for _ in p.renders[-3:]); assert n_fmt==3
 # Resolve refusing the timeline rate stops the clip instead of rendering at the wrong rate
 p.refuse=[lambda st: "FrameRate" in st]; msgs=[]; m.export_clips(R(p),cfg,msgs.append); p.refuse=[]
 assert any("refused the frame rate" in x for x in msgs) and not any("Done. 3 clips" in x for x in msgs), msgs
