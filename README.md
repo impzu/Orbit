@@ -17,17 +17,23 @@ usually means exporting a file, fixing what did not survive, rendering shots one
 again. Orbit automates those steps.
 
 ## How it works
-1. **Premiere: Export timeline XML.** Orbit writes an XML file (a text description of your timeline) with the
-   cuts and speed changes, and without effects, transforms, transitions or adjustment layers.
+1. **Premiere: Export timeline XML.** Orbit writes an XML file (a text description of your timeline) that is
+   already *flat*: every video clip sits on video track 1, end to end with a gap between them, at its original
+   speed and with no effects, transforms, transitions or adjustment layers. A clip's audio comes along only if it is
+   the same file as the picture and linked to it or in sync. Music and loose audio stay behind. Speed, reverse and
+   disabled state are saved in the clip list (`orbit_clips.json`) instead.
 2. **Resolve: press Import XML** and pick the file. Orbit creates the timeline.
 3. **Resolve: press Relayer.** On a copy of the timeline, Orbit adds "handles": about a second of extra footage
-   before and after each clip. A clip stays on its track where it fits. Otherwise it moves to a neighboring
-   track, and Orbit adds a new track only when none has room. Audio follows its picture.
+   before and after each clip, and spaces the clips out so the handles never touch. Every picture is on V1 and
+   every sound on A1 (or one track more only when a clip has two separate audio pieces), in a flat line. Clips
+   that are not part of the Premiere export are removed. Everything is switched on, so you can grade it all.
 4. **Grade** each shot, including disabled ones.
 5. **Resolve: Export graded clips.** Every clip is rendered on its own, with its own audio at 32-bit float.
 6. **Premiere: Import** the whole timeline or just selected clips. Each original is replaced by a *nest*
    (a timeline inside a clip) named `NEST_<clip>`, placed in a `NESTS` bin with the original's label color and
-   effects. Inside, the original is switched off and the graded file plays on the track above it.
+   effects. A nest holds only that one clip's picture and audio, nothing else from the timeline. Inside, the
+   original is switched off and the graded file plays on the track above it. If a clip was sped up, slowed down
+   or reversed, Orbit puts that back into the graded file (see below).
 
 Where a file has too little footage for a full handle, Premiere can create the missing part by playing
 the start or end of the shot in reverse. This is optional (see **Reverse out of bounds handles** below).
@@ -65,6 +71,8 @@ The installer also allows unsigned Adobe extensions (`PlayerDebugMode`), which t
 | Bin for nests | Premiere | Default `NESTS` |
 | File name | Resolve | Default `COLOR_{name}_v{version}`; also `{timeline}` and `{date}` |
 | Export preset | Resolve | See below |
+| Use original audio in nests | Premiere (Main tab) | Play the clip's own audio inside the nest instead of the audio Resolve rendered (off by default) |
+| Gap between clips | Resolve | Space between clips after Relayer, in seconds (default 1) |
 | Theme color | both | Accent color of the panel. Violet is the default |
 
 Leave the folder boxes empty to use the defaults. Orbit makes an `orbit` folder next to your Premiere project file:
@@ -114,16 +122,25 @@ mode: the picture should be black.
   off and those handles stay empty, so the nest still covers exactly the original clip.
 - **Import whole timeline** works on a copy named `<timeline>_COLOR_v1`, then `_v2` and so on each time you run it.
   Running it from a `_COLOR` copy still counts from the original name, so names never stack.
-- **Inside each nest,** the original clip is switched off (video and audio); only the graded `COLOR_` clip plays.
+- **Inside each nest,** the original picture is switched off. One sound plays: the graded file's audio, or the
+  original's if you tick **Use original audio in nests** or the graded file has none.
+- **Only that clip goes in each nest.** Premiere's nesting also grabs other clips that overlap the range, so Orbit
+  removes everything that is not this clip's picture and its audio right after making the nest.
+- **Audio that is linked and in sync** is used as it is. If it is out of sync (linked, but starting at another
+  point in the file), or missing, Orbit remakes it inside the nest from the source file, lined up with the picture's
+  timecode. A speed-changed clip's audio cannot be remade this way; the log says so.
 - **Disabled clips** are sent too. Grade them; their nests come back disabled.
-- **Speed changes are not applied by the Import XML button.** Resolve's script import ignores them. The log
-  names the affected clips. For those timelines, try **File > Import > Timeline** instead, or set the speeds
-  by hand, before pressing Relayer.
+- **Speed changes:** Resolve works on every clip at 100%. On import, Orbit re-encodes each speed-changed (or
+  reversed) graded clip with ffmpeg at the clip's speed, with the same pitch change Premiere makes, lined up so the
+  first frame of the clip matches exactly, then nests that. The re-encoded copy is ProRes (`..._x160.mov` next to
+  the graded file) and is reused if nothing changed. The clip inside the nest keeps Premiere's own speed. A clip
+  whose speed changes during the clip (a ramp) gets its average speed, and the log warns. Reversed clips are
+  limited to 900 frames; longer ones need the speed set by hand.
 - **Transitions** are not re-added to the nests. Add them again afterwards.
 - **Effects** are re-applied using undocumented Premiere scripting. Check masks, curves and third-party effects.
 - **Nests, multicam and merged clips** are included but are the least tested.
 - **J and L cuts:** audio that does not start with its picture stays on the timeline unchanged.
-- **Black video** is sent as a black file Orbit makes with ffmpeg. It is not graded, and Premiere keeps your original.
+- **Black video and loose audio** are not sent. Premiere keeps them where they are.
 - **Stereo audio:** Premiere's XML makes Resolve show each stereo clip twice, on two mono tracks. **Import XML**
   rejoins them into one stereo clip and says how many.
 - **Video and Audio tabs (Resolve)** fine-tune the export. The presets stay, and every option starts on **Auto**,
@@ -148,6 +165,8 @@ mode: the picture should be black.
 | Orbit is missing from Resolve's Scripts menu | Check you have Resolve Studio and 64-bit Python 3 |
 | `ffmpeg not found` | Enter the full path to `ffmpeg.exe` in Premiere's settings and press **Test** |
 | `No clips matched` | Export again from Premiere and import the new XML |
+| `This clip list was made by an older Orbit` | Export the timeline again from Premiere, then Import XML, Relayer and export from Resolve |
+| Errors that say `STOPPED while ...` or `FAILED` | The message names the step, clip, file and settings. Copy all of it into a GitHub issue |
 | The Resolve panel closes by itself | Send `%APPDATA%\Orbit\orbit_log.txt`, which keeps everything the panel logged |
 | `CHECK`, `FAILED` or `NOT EXPORTED` in the Resolve log | Check the clips it names. Send the log if it keeps happening |
 | Anything that says `STOPPED` | Copy the message from the log into a GitHub issue |
@@ -157,6 +176,7 @@ mode: the picture should be black.
 |---|---|
 | `premiere/com.orbit.panel/` | Premiere panel (HTML, JavaScript and ExtendScript) |
 | `resolve/Orbit.py` | Resolve panel (Python) |
+| `tests/` | Automatic checks (`python3 tests/test_xmlclean.py`, `node tests/test_bake.js` and so on) |
 | `assets/` | Logo files and the scripts that draw them |
 | `install_windows.bat` | Installer (Windows) |
 | `PROGRESS.md` | Development notes |

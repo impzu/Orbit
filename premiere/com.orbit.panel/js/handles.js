@@ -19,6 +19,13 @@
     return cp.spawnSync(ffmpeg, ['-hide_banner', '-i', file], { encoding: 'utf8' }).stderr || '';
   }
 
+  // Resolve reports 23.976; the real rate is 24000/1001. ffmpeg gets the exact fraction so long clips do not drift.
+  function exactRate(fps) {
+    var bases = [24, 30, 48, 60, 120];
+    for (var i = 0; i < bases.length; i++) if (Math.abs(fps - bases[i] * 1000 / 1001) < 0.002) return (bases[i] * 1000) + '/1001';
+    return String(fps);
+  }
+
   function fail(what, r, args) {
     var text = (r.stderr || (r.error && r.error.message) || '').trim().split('\n').slice(-8).join('\n');
     throw new Error(what + ' failed (ffmpeg exit ' + r.status + ').\nCommand: ffmpeg ' + args.join(' ') + '\n' + text);
@@ -87,7 +94,7 @@
       // that window [j-0.5, j+0.5), so a frame that falls exactly on a slot (the clip's first frame) is never lost to
       // a rounding tie. One extra frame of lead-in keeps every time stamp above zero; it is trimmed off again.
       var pts = '(N/' + speed + '+' + (plan.shift + 1.5001) + ')/(FR*TB)';
-      var vf = (reversed ? 'reverse,' : '') + 'setpts=' + pts + ',fps=fps=' + fps + ':round=down:start_time=0,trim=start_frame=1,setpts=PTS-STARTPTS';
+      var vf = (reversed ? 'reverse,' : '') + 'setpts=' + pts + ',fps=fps=' + exactRate(fps) + ':round=down:start_time=0,trim=start_frame=1,setpts=PTS-STARTPTS';
       var args = ['-y', '-v', 'error', '-i', src, '-map', '0:v:0', '-vf', vf];
       if (data.hasAudio) {
         // Same pitch change Premiere makes when it speeds audio up, lined up to the same frame as the picture.
