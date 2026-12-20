@@ -168,6 +168,24 @@
     });
     var expected = res.clips.length;
     if (kept !== expected) throw new Error('The XML has ' + kept + ' video clips but the timeline has ' + expected + '. Nothing was exported.');
+    // Remember each clip's label colour from the XML (Premiere's scripting cannot read it per clip).
+    var LABELS = ['Violet', 'Iris', 'Caribbean', 'Lavender', 'Cerulean', 'Forest', 'Rose', 'Mango', 'Purple', 'Blue', 'Teal', 'Magenta', 'Tan', 'Green', 'Brown', 'Yellow'];
+    var items = [], tix = 0;
+    Array.prototype.forEach.call(sequenceVideo ? sequenceVideo.childNodes : [], function (track) {
+      if (track.nodeName !== 'track') return;
+      Array.prototype.forEach.call(track.childNodes, function (c) {
+        if (c.nodeName !== 'clipitem') return;
+        var st = c.getElementsByTagName('start')[0], lb = c.getElementsByTagName('label2')[0];
+        items.push({ track: tix, start: st ? parseInt(st.textContent, 10) : NaN, label: lb ? lb.textContent.trim() : '' });
+      });
+      tix++;
+    });
+    var withLabel = 0;
+    res.clips.forEach(function (c) {
+      var want = Math.round(c.start * res.fps), hit = items.filter(function (it) { return it.track === c.track - 1 && Math.abs(it.start - want) <= 2; })[0];
+      if (hit && hit.label && LABELS.indexOf(hit.label) >= 0) { c.label = hit.label; c.labelIndex = LABELS.indexOf(hit.label); withLabel++; }
+    });
+    log('Label colours saved for ' + withLabel + ' of ' + res.clips.length + ' clips.');
     stage('writing the XML and the clip list');
     fs.writeFileSync(out, xml);
     fs.writeFileSync(path.join(exportDir, 'orbit_clips.json'), JSON.stringify({ version: 4, timeline: res.timeline, fps: res.fps, clips: res.clips, gradedFolder: dirs.graded }, null, 2));
@@ -247,7 +265,7 @@
         continue;
       }
       if (built.warn) log(m.label + ': ' + built.warn, 'warn');
-      jobs.push({ track: c.track, start: c.start, label: m.label, color: built.color, disabled: data.disabled || '' });
+      jobs.push({ track: c.track, start: c.start, label: m.label, color: built.color, disabled: data.disabled || '', labelIndex: typeof m.labelIndex === 'number' ? m.labelIndex : -1 });
     }
     var done = 0, failed = 0;
     for (var i = 0; i < jobs.length; i++) {
@@ -260,7 +278,6 @@
           continue;
         }
         r.warnings.forEach(function (w) { log(jobs[i].label + ': ' + w, 'warn'); });
-        if (r.audio !== 'linked') log(jobs[i].label + ': audio ' + r.audio + '.', 'warn');
         done++;
         log('Nested ' + done + '/' + jobs.length + ': ' + jobs[i].label);
       } catch (e) {

@@ -48,7 +48,7 @@ Only the **picture** goes to Resolve. Your audio never leaves Premiere.
 | 6 | Premiere | **Import** the whole timeline, or just the selected clips |
 
 In step 6 each original clip is replaced by a *nest* (a small timeline inside a clip) named `NEST_<clip name>`.
-The nest keeps the original audio, effects and label color, with your graded picture on top.
+The nest keeps the original effects and label color, with your graded picture on top. Audio is not touched.
 
 **Export Selected Clips:** press **I** and **O** on the Resolve timeline first. Every clip touching that range is exported.
 **STOP** ends the render in progress. **Open Folder** shows the latest export.
@@ -83,8 +83,8 @@ Everything below is reference. You do not need it to get started.
    timeline's frame rate. Orbit checks every finished file for the right frame count and rate, and stops if one is
    wrong. Don't edit the timeline while it exports.
 5. **Import (Premiere).** Replaces each original with a nest in the `ORBIT/NESTS` bin (graded files go in
-   `ORBIT/GRADED`). A nest holds only that one clip's picture and audio. Inside, the original picture is switched
-   off, the original audio stays on, and the graded file plays on the track above, starting where the original starts.
+   `ORBIT/GRADED`). A nest holds only that one clip's picture. Inside, the original picture is switched
+   off and the graded file plays on the track above, starting where the original starts.
 
 There are no handles, buffers or reversed frames.
 
@@ -150,9 +150,8 @@ says which value it ignored. Leave Frame rate on Auto.
   the nest. The re-encoded copy is ProRes (`..._x160_96f.mov`, next to the graded file) and is reused if nothing
   changed. A clip whose speed changes during the clip (a ramp) gets its average speed, and the log warns.
   Reversed clips are limited to 900 frames; longer ones need the speed set by hand.
-- **Audio.** Linked audio that is in sync is used as it is. If it is out of sync or missing, Orbit remakes it inside
-  the nest from the source file, lined up with the picture's timecode. A speed-changed clip's audio cannot be remade
-  this way; the log says so. J and L cuts (audio that does not start with its picture) stay on the timeline unchanged.
+- **Audio.** Orbit never selects, copies or moves audio. It stays on the timeline exactly where it was.
+  Nests are picture only.
 - **Disabled clips** are sent too. Grade them; their nests come back disabled.
 - **23.976 and other non-whole frame rates.** A 1 second gap is 24 frames at 23.976. Orbit snaps every nest
   position to whole frames, so clips do not land a frame off.
@@ -160,7 +159,7 @@ says which value it ignored. Leave Frame rate on Auto.
   Running it from a `_COLOR` copy still counts from the original name, so names never stack.
   New grade versions: import again from your original timeline; clips already nested are skipped.
 - **One clip per nest.** Premiere's nesting also grabs other clips that overlap the range, so Orbit removes
-  everything that is not this clip's picture and its audio right after making the nest.
+  everything that is not this clip's picture right after making the nest.
 - **Effects** are re-applied using undocumented Premiere scripting. Check masks, curves and third-party effects.
 - **Transitions** are not re-added to the nests. Add them again afterwards.
 - **Left out:** titles, graphics, color mattes, adjustment layers, black video and loose audio. Premiere keeps them

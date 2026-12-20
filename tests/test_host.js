@@ -45,7 +45,7 @@ const names=list1.clips.map(c=>c.name);
 assert.deepStrictEqual(names.slice(0,4),['A001.mp4','A002.mp4','A003.mp4','A004.mp4']);
 const subsBefore=seqs.length;
 for(const c of list1.clips.filter(c=>c.track===1)){
-  const r=call('orbitNest',{seqId:list1.seqId,bin:'NESTS',job:{track:c.track,start:c.start,label:c.name.split('.')[0],color:'/g/'+c.name,disabled:c.disabled}});
+  const r=call('orbitNest',{seqId:list1.seqId,bin:'NESTS',job:{track:c.track,start:c.start,label:c.name.split('.')[0],color:'/g/'+c.name,disabled:c.disabled,labelIndex:6}});
   console.log(c.name,JSON.stringify(r));
 }
 const copy=seqs.find(s=>s.name==='cut_COLOR_v1');
@@ -59,9 +59,9 @@ for(const sub of subs){
   assert(!auds.some(c=>c.name==='music.wav'),'music audio pruned from '+sub.name);
   assert(vids.filter(c=>!/^\/g\//.test(c.projectItem.path)).length===1,'one original picture in '+sub.name);
 }
-// The A003 clip had no audio: it was rebuilt in the nest, and plays because Resolve audio is the default only when present.
-const nestC=subs.find(s=>/A003/.test(s.name)); assert(nestC.a.a.some(t=>t.arr.some(c=>c.projectItem.path==='/m/A003.mp4')),'audio remade for A003');
-const nestD=subs.find(s=>/A004/.test(s.name)); assert(nestD.a.a.some(t=>t.arr.some(c=>c.projectItem.path==='/m/A004.mp4')),'audio remade for A004');
+// Nests are picture only: no audio inside, and the label colour comes from the manifest (6 here).
+for(const sub of subs) assert(sub.a.a.flatMap(t=>t.arr).length===0,'no audio inside '+sub.name);
+for(const k of nb.kids.filter(k=>k.seq)) assert.strictEqual(k.label,6,'label colour on '+k.name);
 // Originals on the timeline are swapped for nests, the music stays.
 assert.strictEqual(copy.v.a[1].arr.length,1); assert.strictEqual(copy.a.a[1].arr.length,1);
 assert(copy.v.a[0].arr.every(c=>c.projectItem.seq),'every picture on V1 is a nest');
@@ -69,13 +69,12 @@ assert.deepStrictEqual(copy.v.a[0].arr.map(c=>!!c.disabled),[false,true,false,fa
 // A second import starts from the first copy and bumps the version.
 call('orbitPrepare',{mode:'timeline'}); assert(seqs.some(s=>s.name==='cut_COLOR_v2'),'v2 '+seqs.map(s=>s.name));
 assert(!seqs.some(s=>/_COLOR_v1_COLOR/.test(s.name)),'no stacking');
-// The graded picture sits on top of the original, which is switched off, and the sound stays on.
+// The graded picture sits on top of the original, which is switched off.
 for(const sub of subs){
   const tops=sub.v.a.flatMap((t,ti)=>t.arr.map(c=>({c,ti}))), orig=tops.filter(x=>!/^\/g\//.test(x.c.projectItem.path)), graded=tops.filter(x=>/^\/g\//.test(x.c.projectItem.path));
   assert(orig.length===1&&graded.length===1,'one original and one graded in '+sub.name);
   assert(orig[0].c.disabled===true,'original picture is off in '+sub.name);
   assert(graded[0].ti>orig[0].ti,'graded is above the original in '+sub.name);
   assert(graded[0].c.start.seconds===0,'graded starts with the original in '+sub.name);
-  const aud=sub.a.a.flatMap(t=>t.arr); assert(aud.length>=1&&aud.every(c=>!c.disabled),'sound stays on in '+sub.name);
 }
 console.log('HOST OK (mock)');

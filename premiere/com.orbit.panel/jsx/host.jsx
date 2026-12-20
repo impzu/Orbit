@@ -334,16 +334,13 @@ function orbitNest(a) {
     var audio = orbitAudioFor(seq, video, key, tol), allSynced = audio.length > 0;
     for (i = 0; i < audio.length; i++) if (!audio[i].synced) allSynced = false;
     orbitTrace(job.label + ': found ' + audio.length + ' audio clip(s), speed ' + speed);
-    var audioState = allSynced ? 'linked' : (audio.length ? 'rebuilt (it was out of sync)' : 'rebuilt (it was missing)');
 
     step = 'making the nest'; orbitTrace(job.label + ': ' + step);
     // Premiere cuts a nest from the in/out range of every track, so it also grabs neighbours. Prune it right after.
     orbitEach(seq.videoTracks, function (c) { c.setSelected(false, false); });
     orbitEach(seq.audioTracks, function (c) { c.setSelected(false, false); });
     video.disabled = false;
-    for (i = 0; i < audio.length; i++) audio[i].clip.disabled = false;
-    video.setSelected(true, true);
-    for (i = 0; i < audio.length; i++) audio[i].clip.setSelected(true, true);
+    video.setSelected(true, true);   // picture only: the original audio is never selected, copied or moved
     var oldIn = seq.getInPoint ? seq.getInPoint() : null, oldOut = seq.getOutPoint ? seq.getOutPoint() : null;
     seq.setInPoint(start);
     seq.setOutPoint(end);
@@ -352,7 +349,9 @@ function orbitNest(a) {
     nest.name = 'NEST_' + job.label;
     var nestItem = nest.projectItem, bin = orbitBin('ORBIT/NESTS'), gradedBin = orbitBin('ORBIT/GRADED');
     nestItem.moveBin(bin);
-    nestItem.setColorLabel(label);
+    var wantLabel = (typeof job.labelIndex === 'number' && job.labelIndex >= 0) ? job.labelIndex : label;
+    nestItem.setColorLabel(wantLabel);
+    orbitTrace(job.label + ': label colour set to ' + wantLabel + ' (reads back as ' + nestItem.getColorLabel() + ')');
     if (size) {
       var st = nest.getSettings();
       st.videoFrameWidth = size.w;
@@ -361,7 +360,7 @@ function orbitNest(a) {
     } else warnings.push('source size unknown; check framing');
 
     step = 'keeping only ' + job.label + ' in the nest'; orbitTrace(job.label + ': ' + step);
-    var kept = orbitPrune(nest, key, vt, tol * 2, allSynced);
+    var kept = orbitPrune(nest, key, vt, tol * 2, false);
     if (!kept.video) throw new Error('The nest for ' + job.label + ' does not contain the clip. Premiere cut it from the wrong place.');
     if (kept.removed) warnings.push(kept.removed + ' other clip pieces Premiere pulled into the nest were removed');
     var innerTrack = kept.video.t;
@@ -369,34 +368,20 @@ function orbitNest(a) {
     step = 'lining the original up inside the nest'; orbitTrace(job.label + ': ' + step);
     function place(c) { if (Math.abs(c.start.seconds) > 1e-6) c.move(orbitAt(-c.start.seconds)); }
     place(kept.video.c);
-    kept.video.c.disabled = true;     // the graded picture replaces it; its sound stays on
-    for (i = 0; i < kept.audio.length; i++) { place(kept.audio[i].clip); kept.audio[i].clip.disabled = false; }
+    kept.video.c.disabled = true;     // the graded picture replaces it
 
     step = 'adding tracks in the nest'; orbitTrace(job.label + ': ' + step);
     var top = innerTrack + 1;
-    var needV = top + 1 - nest.videoTracks.numTracks, needA = top + 1 - nest.audioTracks.numTracks;
-    if (needV > 0 || needA > 0) orbitQE(nest).addTracks(Math.max(needV, 0), nest.videoTracks.numTracks, Math.max(needA, 0));
+    var needV = top + 1 - nest.videoTracks.numTracks;
+    if (needV > 0) orbitQE(nest).addTracks(needV, nest.videoTracks.numTracks, 0);
 
-    var ownAudio = kept.audio.length > 0;
-    if (!allSynced) {
-      step = 'rebuilding the audio from the source file'; orbitTrace(job.label + ': ' + step);
-      if (orbitCompound(video.projectItem)) warnings.push('audio is missing or out of sync and this is a nest, so it could not be rebuilt');
-      else if (Math.abs(speed - 1) > 0.001 || reversed) warnings.push('audio is missing or out of sync and the clip is speed changed, so it could not be rebuilt');
-      else {
-        var pi = video.projectItem;
-        pi.setInPoint(origIn, 4); pi.setOutPoint(origOut, 4);
-        nest.overwriteClip(pi, orbitAt(0), top, 0);
-        try { pi.clearInPoint(4); pi.clearOutPoint(4); } catch (e2) {}
-        // Only the sound is wanted; take the picture off again.
-        var temp = [];
-        orbitEach(nest.videoTracks, function (c, t) { if (t === top) temp.push(c); });
-        for (i = 0; i < temp.length; i++) temp[i].remove(false, false);
-        orbitEach(nest.audioTracks, function (c, t) { if (t === 0) { ownAudio = true; kept.audio.push({ clip: c, track: t }); } });
-      }
-    }
     step = 'adding the graded picture'; orbitTrace(job.label + ': ' + step);
     var length = end - start;
     nest.overwriteClip(orbitImport(job.color, gradedBin), orbitAt(0), top, top);
+    // Picture only: anything with sound that came in with the graded file is taken out again.
+    var strays = [];
+    orbitEach(nest.audioTracks, function (c) { strays.push(c); });
+    for (i = 0; i < strays.length; i++) { try { strays[i].remove(false, false); } catch (e3) {} }
     // The graded picture must be exactly as long as the clip. Longer would stretch the nest over the next clip.
     var gradedEnd = 0;
     orbitEach(nest.videoTracks, function (c, t) {
@@ -408,22 +393,19 @@ function orbitNest(a) {
 
     step = 'putting the nest on the timeline'; orbitTrace(job.label + ': ' + step);
     var videoFx = orbitSnapshot(video, warnings);
-    var audioFx = audio.length ? orbitSnapshot(audio[0].clip, warnings) : null;
-    var aTrack = audio.length ? audio[0].track : -1;
-    for (i = 0; i < audio.length; i++) audio[i].clip.remove(false, false);
+    var aTrack = 0;   // the nest has no audio, so this never writes sound
     video.remove(false, false);
-    if (aTrack < 0) aTrack = orbitFreeAudioTrack(seq, start, end);
+    if (audio.length && orbitPartners(seq, key, start, tol).length < audio.length) warnings.push('the original audio may have been removed with the picture. Use Edit > Undo if the sound is gone');
     app.project.openSequence(seq.sequenceID);
     seq.overwriteClip(nestItem, orbitAt(start), vt, aTrack);
 
     step = 'checking the result'; orbitTrace(job.label + ': ' + step);
-    var placedV = null, placedA = null;
+    var placedV = null;
     orbitEach(seq.videoTracks, function (c, t) { if (t === vt && Math.abs(c.start.seconds - start) < tol) placedV = c; });
-    orbitEach(seq.audioTracks, function (c, t) { if (t === aTrack && Math.abs(c.start.seconds - start) < tol) placedA = c; });
     if (!placedV) throw new Error('Could not place the nest for ' + job.label + '. Use Edit > Undo.');
     if (Math.abs(placedV.end.seconds - end) > tol) {
       var got = placedV.end.seconds;
-      try { placedV.end = orbitAt(end); if (placedA) placedA.end = orbitAt(end); } catch (e) {}
+      try { placedV.end = orbitAt(end); } catch (e) {}
       if (Math.abs(placedV.end.seconds - end) > tol) {
         throw new Error('The nest for ' + job.label + ' landed with the wrong length (ends at ' + got.toFixed(3) + 's, should end at ' + end.toFixed(3) + 's) and may have covered the next clip. Use Edit > Undo.');
       }
@@ -432,13 +414,11 @@ function orbitNest(a) {
     step = 'copying effects'; orbitTrace(job.label + ': ' + step);
     var mapTime = function (k) { return (k - origIn) / speed; };
     orbitApply(videoFx, placedV, seq, 'video', vt, mapTime, warnings);
-    if (placedA && audioFx) orbitApply(audioFx, placedA, seq, 'audio', aTrack, mapTime, warnings);
     var off = job.disabled || '';
     placedV.disabled = off.indexOf('V') >= 0;
-    if (placedA) placedA.disabled = off.indexOf('A') >= 0;
     if (oldIn !== null && Number(oldIn) >= 0) seq.setInPoint(Number(oldIn));
     if (oldOut !== null && Number(oldOut) >= 0) seq.setOutPoint(Number(oldOut));
-    return { warnings: warnings, audio: audioState, speed: speed, reversed: reversed };
+    return { warnings: warnings, audio: 'linked', speed: speed, reversed: reversed };
     } catch (e) {
       var where = 'Step: ' + step + '. Clip: ' + job.label + ' (video track ' + job.track + ', at ' + job.start + 's, speed ' + Math.round((speed || 1) * 100) + '%).';
       throw new Error(String(e.message || e) + ' ' + where + (e.line ? ' [host.jsx line ' + e.line + ']' : ''));
