@@ -4,10 +4,8 @@
 
 # Orbit
 
-**A round trip plugin for building a sequence in Adobe Premiere, converting the timeline for DaVinci Resolve, then automatically reimporting the colored files into Premiere.**
-
-Orbit is two panels, one inside Premiere and one inside Resolve. They pass your cut back and forth, so you edit in
-Premiere, grade in Resolve, and finish in Premiere again without rebuilding anything by hand.
+**Orbit is two panels, one inside Premiere and one inside Resolve. They pass your cut back and forth, so you edit in
+Premiere, grade in Resolve, and finish in Premiere again without rebuilding anything by hand.**
 
 Windows only for now.
 
